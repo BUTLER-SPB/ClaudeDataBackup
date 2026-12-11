@@ -241,24 +241,29 @@ class Api:
             conf["claude_via_browser"] = True
             cfg.save_config(conf)
 
+    def _open_browser_session(self, sk: str):
+        """Скрытое окно pywebview на claude.ai (веб-версия открывает Chrome)."""
+        import webview
+        from .browser_bridge import BrowserSession
+        return BrowserSession.open(webview, sk, on_status=lambda m: self._emit("log", line=m))
+
     def _start_browser_bridge(self):
         """Окно claude.ai + локальный мост для процесса бэкапа. None — не вышло."""
         try:
-            import webview
             from . import cookies
-            from .browser_bridge import BridgeServer, BrowserSession
+            from .browser_bridge import BridgeServer
             sk = cookies.get_session_key()
             if not sk:
                 return None
-            sess = BrowserSession.open(webview, sk,
-                                       on_status=lambda m: self._emit("log", line=m))
+            sess = self._open_browser_session(sk)
             srv = BridgeServer(sess.fetch).start()
             log.info("backup: claude.ai через окно браузера")
             self._emit("log", line="claude.ai: запросы идут через окно браузера "
                                    "(защита claude.ai не пускает программу напрямую)")
             return sess, srv
-        except Exception:
+        except Exception as e:
             log.error("browser bridge failed", exc_info=True)
+            self._emit("log", line=f"Окно claude.ai открыть не удалось ({e}) — пробую напрямую")
             return None
 
     def _run_cli(self, via_browser: bool) -> tuple[int, dict | None]:

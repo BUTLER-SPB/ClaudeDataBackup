@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.7.1 — fork BUTLER-SPB (2026-12-11)
+
+- feat(linux): окно проверки claude.ai в веб-версии — отдельный Google Chrome / Chromium (`chrome_window.py`), управление через `--remote-debugging-pipe` без открытых портов и сторонних библиотек. Окно свёрнуто и разворачивается только при проверке Cloudflare; запросы и файлы идут через него (тот же `browser_bridge`, что на Windows). Экран для службы systemd берётся у процесса рабочего стола пользователя
+- если окно claude.ai открыть не удалось, в журнале бэкапа это видно
+
 ## v0.7.0 — fork BUTLER-SPB (2026-12-11)
 
 - feat: Linux. Веб-интерфейс `claude-backup-web` (`app_server.py`): тот же `web/index.html` и класс `Api`, что у окна, но через локальный HTTP-сервер (127.0.0.1:8770, доступ по токену, события long-poll, просмотрщик `/viewer` и вложения `/files/`). Установщик `scripts/install-linux.sh`: окружение в `~/.local/share/ClaudeDataBackup`, служба пользователя systemd, пункт меню, команды `claude-backup-web` / `claude-backup-open`

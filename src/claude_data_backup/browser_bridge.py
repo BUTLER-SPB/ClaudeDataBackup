@@ -82,8 +82,10 @@ class BrowserSession:
     def __init__(self, window, session_key: str,
                  on_status: Callable[[str], None] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 window_name: str = f"«{WINDOW_TITLE}»"):
         self.window = window
+        self.window_name = window_name
         self._sk = session_key
         self._on_status = on_status or (lambda m: None)
         self._sleep = sleep
@@ -121,7 +123,7 @@ class BrowserSession:
             return
         self._shown = True
         self._on_status("claude.ai просит проверку, что вы не робот. Пройдите её в окне "
-                        f"«{WINDOW_TITLE}» — бэкап продолжится сам")
+                        f"{self.window_name} — бэкап продолжится сам")
         log.info("browser: проверка Cloudflare — окно показано пользователю")
         for action in ("show", "restore"):
             try:
@@ -216,7 +218,7 @@ class BrowserSession:
                     return res
             self._sleep(1)
         log.warning("browser: проверка claude.ai не пройдена за %d с", int(timeout))
-        return _err(f"проверка claude.ai в окне «{WINDOW_TITLE}» не пройдена за {int(timeout)} с")
+        return _err(f"проверка claude.ai в окне {self.window_name} не пройдена за {int(timeout)} с")
 
     def fetch(self, path: str, binary: bool = False) -> dict:
         """GET path (начинается с /api/) из окна claude.ai: {status, content_type,

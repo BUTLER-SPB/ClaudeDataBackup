@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/main/sc
 | Ключ claude.ai | Из куки Claude Desktop для Linux (`~/.config/Claude`): пароль «Claude Safe Storage» — из KWallet (KDE, папка «Claude Keys») или GNOME Keyring (`secret-tool`). Claude закрывать не нужно. Прочитанный ключ сохраняется в `~/.claude-data-backup/session.key` (0600): у cron нет доступа к хранилищу паролей. Без Desktop — `CLAUDE_SESSION_KEY` |
 | Расписание | cron пользователя (строка с пометкой `# ClaudeDataBackup (BUTLER-SPB)`, остальной crontab не трогается). Пропущенный при выключенном компьютере запуск не выполняется |
 | Папка | Меняется вводом полного пути (окна выбора папки на сервере нет) |
-| Защита claude.ai | Окна браузера claude.ai (как на Windows) в веб-версии нет. Если Cloudflare не пускает программу с этого компьютера, в «Подготовке» и истории будет «отказ защиты claude.ai»: чаты claude.ai не сохраняются, Claude Code — сохраняется |
+| Защита claude.ai | Как на Windows: если claude.ai не пускает программу напрямую, при ручном бэкапе открывается окно Google Chrome / Chromium с claude.ai (отдельный профиль `~/.claude-data-backup/chrome-profile`, ваш обычный Chrome не затрагивается). Окно свёрнуто и разворачивается, только если claude.ai просит проверку «я не робот» — её проходите вы, дальше бэкап идёт сам. Нужен Chrome и рабочий стол (в т.ч. RDP) этого пользователя; служба находит экран сама. Свой путь к браузеру — `CDB_CHROME`. Без Chrome или без экрана чаты claude.ai не сохраняются, Claude Code — сохраняется. Ночной запуск (cron) окна не открывает |
 
 ## Установка на Windows (одна строка)
 

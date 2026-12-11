@@ -162,7 +162,9 @@ def test_viewer_and_files_no_traversal(web):
         assert s.get(base + bad).status_code == 404
 
 
-def test_web_backup_never_uses_browser_window(web, monkeypatch):
+def test_web_backup_without_chrome_goes_direct(web, monkeypatch):
+    from claude_data_backup import chrome_window
+    monkeypatch.setattr(chrome_window, "available", lambda: False)
     api = web["api"]
     runs = []
     monkeypatch.setattr(api, "_run_cli", lambda via: runs.append(via) or (
@@ -177,3 +179,88 @@ def test_print_url(monkeypatch, tmp_path, capsys):
     assert app_server.main(["--print-url", "--port", "8799"]) == 0
     out = capsys.readouterr().out.strip()
     assert out.startswith("http://127.0.0.1:8799/?token=") and json.dumps(out)
+
+
+def test_web_backup_retries_through_chrome(web, monkeypatch):
+    from claude_data_backup import chrome_window
+    monkeypatch.setattr(chrome_window, "available", lambda: True)
+    api = web["api"]
+    runs = []
+
+    def run(via):
+        runs.append(via)
+        kind = None if via else "blocked"
+        return 0, {"time": "t", "exit_code": 0, "mode_a": {"status": "ok" if via else "error",
+                                                          "kind": kind}}
+    monkeypatch.setattr(api, "_run_cli", run)
+    api._busy.acquire()
+    api._run_backup()
+    assert runs == [False, True]
+    assert cfg.load_config().get("claude_via_browser") is True
+    assert api._claude_via_browser() is True
+    monkeypatch.setattr(chrome_window, "available", lambda: False)
+    assert api._claude_via_browser() is False
+
+
+def test_blocked_hint_mentions_chrome(web, monkeypatch):
+    from claude_data_backup import chrome_window
+    r = {"online": {"kind": "blocked", "error": "x"}}
+    monkeypatch.setattr(chrome_window, "available", lambda: True)
+    web["api"]._adjust_prep(r)
+    assert "Google Chrome" in r["online"]["error"]
+    monkeypatch.setattr(chrome_window, "available", lambda: False)
+    web["api"]._adjust_prep(r)
+    assert "Chrome" not in r["online"]["error"]
+
+
+def test_display_env_from_desktop_process(monkeypatch, tmp_path):
+    for k in ("DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(chrome_window_mod(), "_SESSION_PROCS", ())
+    assert chrome_window_mod().display_env() == {}
+    monkeypatch.setenv("DISPLAY", ":7")
+    assert chrome_window_mod().display_env()["DISPLAY"] == ":7"
+
+
+def chrome_window_mod():
+    from claude_data_backup import chrome_window
+    return chrome_window
+
+
+@pytest.mark.skipif(not chrome_window_mod().find_chrome(), reason="нет Chrome")
+def test_real_chrome_fetch_through_window(tmp_path):
+    """Настоящий Chrome без экрана: fetch() страницы, JSON и двоичный файл."""
+    import http.server
+    from claude_data_backup.browser_bridge import BrowserSession
+    from claude_data_backup.chrome_window import ChromeWindow
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = (b"%PDF\x00\xff" if self.path.endswith(".bin")
+                    else b'[{"uuid":"o1"}]' if self.path.startswith("/api/")
+                    else b"<p>ok</p>")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream" if
+                             self.path.endswith(".bin") else "application/json"
+                             if self.path.startswith("/api/") else "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    win = ChromeWindow(f"http://127.0.0.1:{srv.server_address[1]}/", tmp_path / "p",
+                       headless=True)
+    try:
+        import time
+        time.sleep(1)
+        sess = BrowserSession(win, "sk")
+        r = sess._fetch_raw("/api/organizations", 20)
+        assert r["status"] == 200 and json.loads(r["body"]) == [{"uuid": "o1"}]
+        b = sess._fetch_raw("/api/f.bin", 20, binary=True)
+        import base64
+        assert base64.b64decode(b["body"]) == b"%PDF\x00\xff"
+    finally:
+        win.destroy()
+        srv.shutdown()

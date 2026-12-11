@@ -103,15 +103,31 @@ class WebApi(Api):
             reset = after > self._seq
             return {"events": [] if reset else evs, "last": self._seq, "reset": reset}
 
-    # Окна браузера claude.ai (browser_bridge) в веб-версии нет
-    browser_possible = False
+    # Окно claude.ai в веб-версии — отдельный Google Chrome / Chromium на экране
+    # этого компьютера (chrome_window). Нет Chrome или экрана — окна нет.
+    @property
+    def browser_possible(self) -> bool:
+        from . import chrome_window
+        return chrome_window.available()
 
     def _claude_via_browser(self) -> bool:
-        return False
+        return self.browser_possible and super()._claude_via_browser()
+
+    def _open_browser_session(self, sk: str):
+        from .browser_bridge import PROBE_URL, WINDOW_TITLE, BrowserSession
+        from .chrome_window import ChromeWindow
+        win = ChromeWindow(PROBE_URL, cfg.CONFIG_DIR / "chrome-profile", WINDOW_TITLE)
+        win.hide()                    # окно покажется, только если нужна проверка
+        return BrowserSession(win, sk, on_status=lambda m: self._emit("log", line=m),
+                              window_name="Google Chrome (claude.ai)")
 
     def _adjust_prep(self, r: dict) -> None:
         on = (r or {}).get("online") or {}
-        if on.get("kind") == "blocked":
+        if on.get("kind") == "blocked" and self.browser_possible:
+            on["error"] = ("Защита claude.ai не пускает программу напрямую. Ключ в порядке: "
+                           "нажмите «Сделать бэкап» — откроется окно Google Chrome с claude.ai, "
+                           "и если там появится проверка, пройдите её")
+        elif on.get("kind") == "blocked":
             on["error"] = ("Защита claude.ai (Cloudflare) не пускает программу с этого компьютера. "
                            "Ключ в порядке, но чаты claude.ai сейчас не сохраняются; "
                            "Claude Code сохраняется")
