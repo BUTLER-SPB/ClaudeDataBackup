@@ -96,14 +96,46 @@ class _BridgeResponse:
     """Ответ claude.ai, полученный окном браузера через мост (как requests.Response)."""
 
     def __init__(self, d: dict):
+        import base64
         self.status_code = int(d.get("status") or 0)
         self.headers = requests.structures.CaseInsensitiveDict(
             {k: v for k, v in (("content-type", d.get("content_type")),
                                ("cf-mitigated", d.get("cf_mitigated"))) if v})
-        self.text = d.get("body") or ""
+        body = d.get("body") or ""
+        if d.get("base64"):
+            self.content = base64.b64decode(body)
+            self.text = ""
+        else:
+            self.text = body
+            self.content = body.encode("utf-8")
 
     def json(self):
         return json.loads(self.text)
+
+
+def bridge_url() -> str | None:
+    """Адрес моста к окну браузера, если окно бэкапа его задало."""
+    return os.environ.get(BRIDGE_ENV) or None
+
+
+def bridge_session() -> requests.Session:
+    s = requests.Session()
+    s.trust_env = False          # мост на 127.0.0.1 — без системного прокси
+    return s
+
+
+def bridge_get(sess: requests.Session, bridge: str, path: str,
+               binary: bool = False) -> _BridgeResponse:
+    """GET path (/api/...) через окно браузера. Нет ответа окна — ConnectionError."""
+    params = {"path": path}
+    if binary:
+        params["binary"] = "1"
+    r = sess.get(f"{bridge}/fetch", params=params, timeout=BRIDGE_TIMEOUT_S)
+    r.raise_for_status()
+    d = r.json()
+    if not d.get("status"):
+        raise requests.exceptions.ConnectionError(d.get("body") or "окно claude.ai не ответило")
+    return _BridgeResponse(d)
 
 
 def _short_exc(e: BaseException) -> str:
@@ -124,10 +156,9 @@ class ApiFetcher:
             self.sess.proxies.update(proxy)
             self.proxy_desc = proxy.get("https") or proxy.get("http") or str(proxy)
             log.info("Mode A: используется системный прокси %s", proxy)
-        self.bridge = os.environ.get(BRIDGE_ENV) or None
+        self.bridge = bridge_url()
         if self.bridge:
-            self._bridge_sess = requests.Session()
-            self._bridge_sess.trust_env = False      # мост на 127.0.0.1 — без прокси
+            self._bridge_sess = bridge_session()
             self.proxy_desc = "окно браузера claude.ai"
             log.info("Mode A: запросы идут через окно браузера claude.ai")
         self.sess.headers.update({
@@ -144,13 +175,7 @@ class ApiFetcher:
         """Один GET: напрямую или через окно браузера (мост)."""
         if not getattr(self, "bridge", None):
             return self.sess.get(url, timeout=30)
-        r = self._bridge_sess.get(f"{self.bridge}/fetch", params={"path": f"/api{path}"},
-                                  timeout=BRIDGE_TIMEOUT_S)
-        r.raise_for_status()
-        d = r.json()
-        if not d.get("status"):
-            raise requests.exceptions.ConnectionError(d.get("body") or "окно claude.ai не ответило")
-        return _BridgeResponse(d)
+        return bridge_get(self._bridge_sess, self.bridge, f"/api{path}")
 
     def _get(self, path: str, retries: int = 3) -> dict | list:
         url = f"{API_BASE}{path}"

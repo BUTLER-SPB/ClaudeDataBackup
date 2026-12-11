@@ -45,10 +45,15 @@ var ch=(typeof window._cf_chl_opt!=='undefined')||h.indexOf('/cdn-cgi/challenge-
 return JSON.stringify({host:location.host,ready:document.readyState,challenge:ch});
 }catch(e){return null;}})()"""
 
-_FETCH_JS = """(function(){window.__cdb=window.__cdb||{};var id=%d;window.__cdb[id]=null;
-fetch(%s,{credentials:'include',headers:{'Accept':'application/json'}})
-.then(function(r){return r.text().then(function(t){window.__cdb[id]={status:r.status,
- content_type:r.headers.get('content-type')||'',cf_mitigated:r.headers.get('cf-mitigated')||'',body:t};});})
+# Файлы (PDF, картинки) — binary: тело приходит в base64 (поле base64: true)
+_FETCH_JS = """(function(){window.__cdb=window.__cdb||{};var id=%d,bin=%s;window.__cdb[id]=null;
+function b64(buf){var b=new Uint8Array(buf),s='',c=0x8000;
+ for(var i=0;i<b.length;i+=c){s+=String.fromCharCode.apply(null,b.subarray(i,i+c));}return btoa(s);}
+fetch(%s,{credentials:'include',headers:{'Accept':bin?'*/*':'application/json'}})
+.then(function(r){var ct=r.headers.get('content-type')||'',cf=r.headers.get('cf-mitigated')||'';
+ var ok=bin&&r.status===200;
+ return (ok?r.arrayBuffer().then(b64):r.text()).then(function(t){window.__cdb[id]={status:r.status,
+ content_type:ct,cf_mitigated:cf,body:t,base64:ok};});})
 .catch(function(e){window.__cdb[id]={status:0,content_type:'',cf_mitigated:'',body:String(e)};});
 return 1;})()"""
 
@@ -155,10 +160,11 @@ class BrowserSession:
             log.debug("browser: destroy failed", exc_info=True)
 
     # ── запросы ─────────────────────────────────────────────
-    def _fetch_raw(self, path: str, timeout: float = FETCH_TIMEOUT_S) -> dict:
+    def _fetch_raw(self, path: str, timeout: float = FETCH_TIMEOUT_S,
+                   binary: bool = False) -> dict:
         self._seq += 1
         rid = self._seq
-        if self._js(_FETCH_JS % (rid, json.dumps(path))) is None:
+        if self._js(_FETCH_JS % (rid, "true" if binary else "false", json.dumps(path))) is None:
             return _err("окно claude.ai не выполнило запрос")
         deadline = self._clock() + timeout
         while self._clock() < deadline:
@@ -212,28 +218,29 @@ class BrowserSession:
         log.warning("browser: проверка claude.ai не пройдена за %d с", int(timeout))
         return _err(f"проверка claude.ai в окне «{WINDOW_TITLE}» не пройдена за {int(timeout)} с")
 
-    def fetch(self, path: str) -> dict:
+    def fetch(self, path: str, binary: bool = False) -> dict:
         """GET path (начинается с /api/) из окна claude.ai: {status, content_type,
-        cf_mitigated, body}. Если проверка Cloudflare появилась снова — ждёт её."""
+        cf_mitigated, body[, base64]}. binary — файл (тело в base64).
+        Если проверка Cloudflare появилась снова — ждёт её."""
         with self._lock:
             if not self._ready:
                 err = self.ensure_ready()
                 if err is not None:
                     return err
-            res = self._fetch_raw(path)
+            res = self._fetch_raw(path, binary=binary)
             if is_challenge(res):
                 self._ready = False
                 err = self.ensure_ready()
                 if err is not None:
                     return err
-                res = self._fetch_raw(path)
+                res = self._fetch_raw(path, binary=binary)
             return res
 
 
 class BridgeServer:
-    """Локальный HTTP-мост для процесса бэкапа: GET /<token>/fetch?path=/api/..."""
+    """Локальный HTTP-мост для процесса бэкапа: GET /<token>/fetch?path=/api/...[&binary=1]"""
 
-    def __init__(self, fetch: Callable[[str], dict]):
+    def __init__(self, fetch: Callable[..., dict]):
         self._fetch = fetch
         self.token = secrets.token_urlsafe(24)
         bridge = self
@@ -241,12 +248,14 @@ class BridgeServer:
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 u = urlparse(self.path)
-                path = (parse_qs(u.query).get("path") or [""])[0]
+                q = parse_qs(u.query)
+                path = (q.get("path") or [""])[0]
+                binary = (q.get("binary") or [""])[0] == "1"
                 if u.path != f"/{bridge.token}/fetch" or not path.startswith("/api/"):
                     self.send_error(403)
                     return
                 try:
-                    res = bridge._fetch(path)
+                    res = bridge._fetch(path, binary=binary)
                 except Exception as e:
                     log.error("bridge: fetch failed", exc_info=True)
                     res = _err(f"{type(e).__name__}: {e}")

@@ -182,6 +182,7 @@
   "file.skip_api": "[Files] {count} file(s) skipped (need online mode to download)",
   "file.text_saved": "[Files] {saved} text attachment(s), {downloaded} downloaded via API",
   "file.download_fail": "[Files] Download failed: {name} ({code})",
+  "file.blocked_skip": "[Files] claude.ai protection blocks direct downloads — the remaining files will be downloaded on the next manual backup from the window",
   "file.downloaded": "[Files] Downloaded: {name} ({size} KB)",
 
   "api.no_key": "No sessionKey obtained. Exiting.",

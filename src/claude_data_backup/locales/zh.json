@@ -182,6 +182,7 @@
   "file.skip_api": "[文件] 跳过 {count} 个文件（需要在线模式下载）",
   "file.text_saved": "[文件] 文本附件 {saved} 个，API 下载 {downloaded} 个",
   "file.download_fail": "[文件] 下载失败 {name}: {code}",
+  "file.blocked_skip": "[文件] claude.ai 防护阻止直接下载——其余文件将在下次从窗口手动备份时下载",
   "file.downloaded": "[文件] 已下载 {name} ({size} KB)",
 
   "api.no_key": "没拿到 sessionKey，退出",

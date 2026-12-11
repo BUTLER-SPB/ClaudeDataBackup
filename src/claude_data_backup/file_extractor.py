@@ -355,10 +355,25 @@ def _sniff(blob: bytes) -> tuple[bytes, str]:
     return blob, "identity"
 
 
+# Подряд столько отказов защиты claude.ai при прямом скачивании — остальные
+# файлы не трогаем: они скачаются при ручном бэкапе через окно claude.ai
+BLOCKED_STOP_AFTER = 3
+
+
 def _download_api_files(api_files: list[dict], files_dir: Path,
                          index: dict, session_key: str,
                          logger: Callable[[str], None] | None = None) -> int:
-    """通过 API 下载图片和 PDF。"""
+    """通过 API 下载图片和 PDF。
+
+    Fork BUTLER-SPB: если окно бэкапа задало мост к окну браузера
+    (api_fetcher.bridge_url), файлы качает окно claude.ai — защита Cloudflare
+    не пускает прямые запросы программы. Без моста после нескольких отказов
+    защиты подряд скачивание останавливается (файлы не помечаются скачанными
+    и будут скачаны в следующий раз)."""
+    from . import api_fetcher
+    bridge = api_fetcher.bridge_url()
+    bsess = api_fetcher.bridge_session() if bridge else None
+    blocked_in_row = 0
     headers = {
         "User-Agent": paths.get_user_agent(),
         "Cookie": f"sessionKey={session_key}",
@@ -383,20 +398,36 @@ def _download_api_files(api_files: list[dict], files_dir: Path,
 
         # 确定下载 URL
         if kind == "image" and info["preview_url"]:
-            url = f"https://claude.ai{info['preview_url']}"
+            rel = info["preview_url"]
             suffix = "_preview"
         elif kind == "document" and info["document_url"]:
-            url = f"https://claude.ai{info['document_url']}"
+            rel = info["document_url"]
             suffix = ""
         else:
             continue
+        url = f"https://claude.ai{rel}"
 
         try:
-            resp = sess.get(url, timeout=30)
+            if bridge:
+                resp = api_fetcher.bridge_get(bsess, bridge, rel, binary=True)
+            else:
+                resp = sess.get(url, timeout=30)
             if resp.status_code != 200:
+                if (not bridge and resp.status_code == 403
+                        and api_fetcher.classify_denied(resp) == "blocked"):
+                    blocked_in_row += 1
+                    if blocked_in_row >= BLOCKED_STOP_AFTER:
+                        log.warning("Файлы: защита claude.ai не пускает прямое скачивание, "
+                                    "остальные отложены")
+                        if logger:
+                            logger(_("file.blocked_skip"))
+                        break
+                else:
+                    blocked_in_row = 0
                 if logger:
                     logger(_("file.download_fail", name=name, code=resp.status_code))
                 continue
+            blocked_in_row = 0
 
             content_type = resp.headers.get("content-type", "")
             ext = Path(name).suffix
