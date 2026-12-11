@@ -340,8 +340,19 @@ const TXT = {
     modalYes:'Продолжить',
     sched:'Если Mac спал, бэкап выполнится после пробуждения; если был выключен — в следующий раз по расписанию.',
   },
+  linux: {
+    kbTitle:'Нужно подключить claude.ai',
+    kbText:'Войдите в claude.ai в Claude Desktop на этом компьютере и нажмите «Подключить». Ключ читается из KWallet или GNOME Keyring, Claude закрывать не нужно.',
+    kbBtn:'Подключить',
+    runTitle:'Подключаю claude.ai', runSub:'Читаю ключ входа Claude Desktop',
+    modalTitle:'Подключить claude.ai',
+    modal:`<p>Приложение прочитает ключ входа Claude Desktop из KWallet или GNOME Keyring. Claude закрывать не нужно.</p>
+      <p style="font-size:12.5px">Ключ сохраняется в <code>~/.claude-data-backup/session.key</code> с доступом только для вашей учётной записи: так его сможет использовать ночной бэкап (у cron нет доступа к хранилищу паролей).</p>`,
+    modalYes:'Подключить',
+    sched:'Бэкап запускает cron. Если компьютер был выключен, пропущенный бэкап не выполняется — следующий по расписанию.',
+  },
 };
-const T = () => TXT[isMac() ? 'mac' : 'win'];
+const T = () => TXT[isMac() ? 'mac' : (S?.platform === 'win32' ? 'win' : 'linux')];
 
 /* ── отрисовка ─────────────────────────────────── */
 function needKey(){ const k=S?.prep?.key, o=S?.prep?.online; if(!S?.prep?.desktop?.found) return false;
@@ -385,7 +396,9 @@ function renderHero(){
     ? (connected ? 'claude.ai подключён — сделайте бэкап, чтобы сохранить чаты'
        : (A_KIND[(last.mode_a||{}).kind] && (last.mode_a||{}).kind!=='auth'
           ? (last.mode_a.kind==='blocked'
-             ? 'чаты claude.ai не сохранены — нажмите «Сделать бэкап» и пройдите проверку claude.ai в открывшемся окне'
+             ? (S.browser_window===false
+                ? 'чаты claude.ai не сохранены — защита claude.ai не пускает программу с этого компьютера'
+                : 'чаты claude.ai не сохранены — нажмите «Сделать бэкап» и пройдите проверку claude.ai в открывшемся окне')
              : `чаты claude.ai не сохранены — ${A_KIND[last.mode_a.kind]}`)
           : 'чаты claude.ai не сохранены — подключите claude.ai'))
     : 'часть данных не сохранена';

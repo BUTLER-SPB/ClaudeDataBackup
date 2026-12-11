@@ -21,6 +21,22 @@ curl -fsSL https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/main/sc
 | Профиль Desktop | `~/Library/Application Support/Claude` (и другие `Claude*` там же), запущенный процесс находится через `ps` |
 | Папка по умолчанию | `~/Documents/ClaudeDataBackup`. Если «Документы» синхронизируются с iCloud, лучше выбрать другую папку: просмотрщик `index.html` весит сотни МБ |
 
+## Установка на Linux (одна строка, веб-интерфейс)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/main/scripts/install-linux.sh | bash
+```
+
+Права root не нужны. Ставит uv и Python 3.12 в профиль пользователя, приложение — в `~/.local/share/ClaudeDataBackup`, запускает веб-интерфейс как службу пользователя systemd (`claude-backup-web.service`, только `127.0.0.1:8770`) и печатает ссылку с токеном доступа. Тот же интерфейс, что окно на Windows/macOS, открывается в браузере; в меню приложений появляется «Бэкап Claude». Повторный запуск обновляет приложение. Удаление: `curl -fsSL …/install-linux.sh | bash -s -- --uninstall` (бэкапы остаются).
+
+| | Linux |
+|---|---|
+| Интерфейс | Браузер: `claude-backup-web` (ссылку с токеном напечатает; `--print-url` — только ссылка). Первый вход по ссылке с `?token=…` ставит куки, дальше токен не нужен. Токен — `~/.claude-data-backup/web_token` (0600). Сервер слушает только `127.0.0.1`; `--host` — на свой риск: в просмотрщике все чаты |
+| Ключ claude.ai | Из куки Claude Desktop для Linux (`~/.config/Claude`): пароль «Claude Safe Storage» — из KWallet (KDE, папка «Claude Keys») или GNOME Keyring (`secret-tool`). Claude закрывать не нужно. Прочитанный ключ сохраняется в `~/.claude-data-backup/session.key` (0600): у cron нет доступа к хранилищу паролей. Без Desktop — `CLAUDE_SESSION_KEY` |
+| Расписание | cron пользователя (строка с пометкой `# ClaudeDataBackup (BUTLER-SPB)`, остальной crontab не трогается). Пропущенный при выключенном компьютере запуск не выполняется |
+| Папка | Меняется вводом полного пути (окна выбора папки на сервере нет) |
+| Защита claude.ai | Окна браузера claude.ai (как на Windows) в веб-версии нет. Если Cloudflare не пускает программу с этого компьютера, в «Подготовке» и истории будет «отказ защиты claude.ai»: чаты claude.ai не сохраняются, Claude Code — сохраняется |
+
 ## Установка на Windows (одна строка)
 
 Открыть PowerShell (Пуск → «PowerShell») и вставить:

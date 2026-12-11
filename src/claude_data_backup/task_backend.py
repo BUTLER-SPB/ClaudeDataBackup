@@ -1,4 +1,4 @@
-"""Выбор механизма расписания по платформе: Планировщик Windows или launchd."""
+"""Выбор механизма расписания по платформе: Планировщик Windows, launchd или cron."""
 from __future__ import annotations
 
 import sys
@@ -12,4 +12,7 @@ def get():
     if sys.platform == "darwin":
         from . import mac_task
         return mac_task
+    if sys.platform.startswith("linux"):
+        from . import linux_task
+        return linux_task if linux_task.available() else None
     return None

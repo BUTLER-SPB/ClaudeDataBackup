@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0 — fork BUTLER-SPB (2026-12-11)
+
+- feat: Linux. Веб-интерфейс `claude-backup-web` (`app_server.py`): тот же `web/index.html` и класс `Api`, что у окна, но через локальный HTTP-сервер (127.0.0.1:8770, доступ по токену, события long-poll, просмотрщик `/viewer` и вложения `/files/`). Установщик `scripts/install-linux.sh`: окружение в `~/.local/share/ClaudeDataBackup`, служба пользователя systemd, пункт меню, команды `claude-backup-web` / `claude-backup-open`
+- feat: ключ claude.ai из Claude Desktop для Linux: v10 (пароль `peanuts`) и v11 (пароль «Claude Safe Storage» из KWallet или Secret Service), PBKDF2-SHA1 1 итерация, AES-128-CBC. Сохранённый ключ — `~/.claude-data-backup/session.key` (0600) для ночного запуска
+- feat: ежедневный бэкап на Linux через cron пользователя (`linux_task.py`)
+- окно браузера claude.ai (browser_bridge) в веб-версии не используется; при отказе защиты подсказка говорит об этом прямо
+- tests: `tests/test_linux_web.py`
+
 ## v0.6.5 — fork BUTLER-SPB (2026-12-11)
 
 - fix: ручной бэкап снова шёл в claude.ai напрямую и получал отказ защиты, если до этого прошёл успешный бэкап через окно: признак «нужно окно» брался только из последней записи истории. Теперь окно запоминается после любого бэкапа через него (`claude_via_browser`), и смотрятся последние 20 записей

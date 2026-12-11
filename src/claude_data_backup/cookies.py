@@ -11,6 +11,11 @@ Fork changes (BUTLER-SPB):
   снимается только при meta.version >= 24 и с проверкой хэша (Mac и Win одинаково).
 - v20 (App-Bound Encryption) распознаётся явно с понятной ошибкой.
 - Ошибки копирования заблокированного файла БД не роняют процесс.
+- Linux (v0.7.0): Claude Desktop для Linux шифрует куки как Chromium на Linux:
+  v10 — ключ из пароля "peanuts", v11 — из пароля «Claude Safe Storage» в
+  KWallet (KDE) или Secret Service (GNOME Keyring); PBKDF2-SHA1, 1 итерация,
+  AES-128-CBC. Прочитанный ключ сохраняется в ~/.claude-data-backup/session.key
+  (права 0600): у ночного запуска из cron нет доступа к KWallet/D-Bus.
 
 设计原则：任何异常都捕获并返回 None，不打断主流程。
 """
@@ -201,6 +206,81 @@ def _mac_decrypt(enc_value: bytes, key: bytes, host_key: str = "",
         return None
 
 
+# ---------- Linux ----------
+
+LINUX_SAFE_STORAGE = "Claude Safe Storage"
+LINUX_KWALLET_FOLDER = "Claude Keys"
+LINUX_V10_PASSWORD = b"peanuts"
+_LINUX_LIBSECRET_SCHEMAS = ("chrome_libsecret_os_crypt_password_v2",
+                            "chrome_libsecret_os_crypt_password_v1")
+_LINUX_APP_NAMES = ("claude", "Claude")
+
+
+def _linux_derive_key(password: bytes) -> bytes:
+    return PBKDF2(password, b"saltysalt", dkLen=16, count=1, hmac_hash_module=SHA1)
+
+
+def _run_quiet(args: list[str]) -> str | None:
+    """stdout команды или None. Без D-Bus/кошелька команды просто не отвечают."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=15,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = (r.stdout or "").strip()
+    return out if r.returncode == 0 and out else None
+
+
+def _kwallet_default_wallet() -> str:
+    for tool in ("kreadconfig6", "kreadconfig5"):
+        if shutil.which(tool):
+            v = _run_quiet([tool, "--file", "kwalletrc", "--group", "Wallet",
+                            "--key", "Default Wallet"])
+            if v:
+                return v
+    return "kdewallet"
+
+
+def _linux_keyring_password() -> bytes | None:
+    """Пароль «Claude Safe Storage»: KWallet, затем Secret Service. Не логируется."""
+    for tool in ("kwallet-query", "kwallet-query6"):
+        if shutil.which(tool):
+            pw = _run_quiet([tool, "-r", LINUX_SAFE_STORAGE, "-f", LINUX_KWALLET_FOLDER,
+                             _kwallet_default_wallet()])
+            if pw and "\n" not in pw:
+                log.info("Linux: ключ куки найден в KWallet")
+                return pw.encode("utf-8")
+    if shutil.which("secret-tool"):
+        for schema in _LINUX_LIBSECRET_SCHEMAS:
+            for app in _LINUX_APP_NAMES:
+                pw = _run_quiet(["secret-tool", "lookup", "xdg:schema", schema,
+                                 "application", app])
+                if pw:
+                    log.info("Linux: ключ куки найден в Secret Service")
+                    return pw.encode("utf-8")
+    log.warning("Linux: «%s» не найден ни в KWallet, ни в Secret Service", LINUX_SAFE_STORAGE)
+    return None
+
+
+def _linux_decrypt_rows(target: list[tuple[str, str, bytes]], db_version: int) -> str | None:
+    keys: dict[bytes, bytes | None] = {b"v10": _linux_derive_key(LINUX_V10_PASSWORD)}
+    for h, _n, enc in target:
+        prefix = enc[:3]
+        if prefix not in keys:
+            if prefix != b"v11":
+                continue
+            pw = _linux_keyring_password()
+            # Без кошелька Chromium шифрует v11 пустым паролем
+            keys[prefix] = _linux_derive_key(pw if pw is not None else b"")
+        key = keys[prefix]
+        decrypted = _mac_decrypt(enc, key, h, db_version) if key else None
+        if decrypted and _valid_looking(decrypted):
+            log.info("Linux: sessionKey расшифрован (%d символов)", len(decrypted))
+            return decrypted
+    log.warning("Linux: sessionKey не расшифровался")
+    return None
+
+
 # ---------- Windows ----------
 
 def _win_load_master_key() -> bytes | None:
@@ -269,12 +349,27 @@ def session_key_from_env() -> str | None:
 
 def _stored_key_path() -> Path:
     from .config import CONFIG_DIR
-    return CONFIG_DIR / "session.dpapi"
+    return CONFIG_DIR / ("session.key" if detect_platform() == "linux" else "session.dpapi")
 
 
 def store_session_key(sk: str) -> bool:
-    """Сохранить ключ. Только Windows (DPAPI); на других ОС — no-op."""
-    if detect_platform() != "win" or not sk:
+    """Сохранить ключ. Windows — DPAPI; Linux — файл с правами 0600 (как ~/.ssh);
+    macOS — no-op (ключ каждый раз читается из Связки ключей)."""
+    if not sk:
+        return False
+    if detect_platform() == "linux":
+        try:
+            p = _stored_key_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(sk)
+            os.chmod(p, 0o600)
+            return True
+        except OSError as e:
+            log.warning("Не удалось сохранить sessionKey: %s", e)
+            return False
+    if detect_platform() != "win":
         return False
     try:
         import win32crypt  # type: ignore
@@ -291,7 +386,16 @@ def store_session_key(sk: str) -> bool:
 
 def load_stored_session_key() -> str | None:
     p = _stored_key_path()
-    if detect_platform() != "win" or not p.is_file():
+    if not p.is_file():
+        return None
+    if detect_platform() == "linux":
+        try:
+            sk = p.read_text(encoding="utf-8").strip()
+        except OSError as e:
+            log.warning("Сохранённый sessionKey не читается: %s", e)
+            return None
+        return sk if _valid_looking(sk) else None
+    if detect_platform() != "win":
         return None
     try:
         import win32crypt  # type: ignore
@@ -412,7 +516,9 @@ def _session_key_from_cookie_db() -> str | None:
         log.warning(_("cookies.win_decrypt_fail"))
         return None
 
-    # Linux：Desktop не поддерживается, только CLAUDE_SESSION_KEY
+    if platform == "linux":
+        return _linux_decrypt_rows(target, db_version)
+
     return None
 
 

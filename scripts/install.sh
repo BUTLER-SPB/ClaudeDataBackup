@@ -39,7 +39,7 @@ done
 step() { printf '\033[36m[ClaudeBackup]\033[0m %s\n' "$*"; }
 die()  { printf '\033[31m[ClaudeBackup] %s\033[0m\n' "$*" >&2; exit 1; }
 
-[ "$(uname -s)" = "Darwin" ] || die "Этот установщик — для macOS. Для Windows: scripts/install.ps1"
+[ "$(uname -s)" = "Darwin" ] || die "Этот установщик — для macOS. Linux: scripts/install-linux.sh, Windows: scripts/install.ps1"
 
 BASE="$HOME/Library/Application Support/ClaudeDataBackup"
 APP_DIR="$BASE/app"

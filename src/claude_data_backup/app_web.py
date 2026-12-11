@@ -89,6 +89,9 @@ def _compact_prep(r: dict) -> dict:
 
 
 class Api:
+    # Можно ли открыть окно браузера claude.ai (browser_bridge); в веб-версии — нет
+    browser_possible = True
+
     def __init__(self) -> None:
         self._window = None
         self._busy = threading.Lock()
@@ -127,6 +130,7 @@ class Api:
             "history": history.read(bdir, 60),
             "busy": self._busy.locked(),
             "schedule_supported": task_backend.get() is not None,
+            "browser_window": self.browser_possible,
         }
 
     def get_task(self) -> dict:
@@ -154,11 +158,15 @@ class Api:
             # Ключ в этот раз не читали — оставляем прежнее состояние ключа и входа,
             # иначе после отказа в Связке ключей пропал бы баннер «Разрешить доступ»
             r["key"], r["online"] = prev.get("key"), prev.get("online", {"checked": False})
+        self._adjust_prep(r)
         conf["last_prep"] = r
         if (r.get("online") or {}).get("kind") == "blocked":
             conf["claude_via_browser"] = True
         cfg.save_config(conf)
         return r
+
+    def _adjust_prep(self, r: dict) -> None:
+        """Поправить результат «Подготовки» перед сохранением (веб-версия)."""
 
     def read_key(self) -> dict:
         """Закрыть Claude Desktop, прочитать ключ, запустить Claude снова.
@@ -294,7 +302,8 @@ class Api:
         try:
             via = self._claude_via_browser()
             code, rec = self._run_cli(via)
-            if not via and rec and (rec.get("mode_a") or {}).get("kind") == "blocked":
+            if (not via and self.browser_possible and rec
+                    and (rec.get("mode_a") or {}).get("kind") == "blocked"):
                 # Защита claude.ai не пустила программу — сразу повторяем через окно
                 # браузера, чтобы пользователю не нажимать «Сделать бэкап» ещё раз
                 log.info("backup: отказ защиты claude.ai — повтор через окно браузера")
