@@ -106,3 +106,49 @@ def test_web_assets_packaged():
     html = idx.read_text(encoding="utf-8")
     assert "pywebviewready" in html and "onBackend" in html
     assert "http://" not in html and "https://" not in html   # без внешних ресурсов
+
+
+# ---------- бэкап через окно claude.ai (v0.6.5) ----------
+
+def _rec(kind):
+    return {"time": "2099-01-01 00:00:00", "exit_code": 4 if kind else 0,
+            "mode_a": {"status": "error" if kind else "ok", "kind": kind or ""}}
+
+
+def test_blocked_backup_retries_through_window_and_remembers(tmp_config, monkeypatch):
+    api = app_web.Api()
+    runs = []
+    monkeypatch.setattr(api, "_run_cli", lambda via: runs.append(via) or
+                        (4, _rec("blocked") if not via else _rec(None)))
+    events = []
+    monkeypatch.setattr(api, "_emit", lambda kind, **d: events.append((kind, d)))
+    api._busy.acquire()
+    api._run_backup()
+    assert runs == [False, True]
+    assert events[-1][0] == "done" and events[-1][1]["record"]["mode_a"]["status"] == "ok"
+    assert cfg.load_config().get("claude_via_browser") is True
+    assert not api._busy.locked()
+    runs.clear()
+    api._busy.acquire()
+    api._run_backup()
+    assert runs == [True]                 # дальше — сразу через окно
+
+
+def test_not_blocked_runs_once_directly(tmp_config, monkeypatch):
+    api = app_web.Api()
+    runs = []
+    monkeypatch.setattr(api, "_run_cli", lambda via: runs.append(via) or (0, _rec(None)))
+    monkeypatch.setattr(api, "_emit", lambda kind, **d: None)
+    api._busy.acquire()
+    api._run_backup()
+    assert runs == [False] and not cfg.load_config().get("claude_via_browser")
+
+
+def test_via_browser_from_older_blocked_record(tmp_config):
+    from datetime import datetime
+    tmp_config.mkdir(parents=True)
+    history.append(tmp_config, history.make_record(
+        {"mode_a": {"status": "error", "kind": "blocked"}}, 4, datetime.now()))
+    history.append(tmp_config, history.make_record(
+        {"mode_a": {"status": "ok", "count": 3}}, 0, datetime.now()))
+    assert app_web.Api()._claude_via_browser() is True

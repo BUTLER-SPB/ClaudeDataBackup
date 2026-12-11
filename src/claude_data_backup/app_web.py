@@ -216,14 +216,22 @@ class Api:
         return {"started": True}
 
     def _claude_via_browser(self) -> bool:
-        """Нужно ли окно браузера: защита claude.ai уже отказывала программе."""
+        """Нужно ли окно браузера: защита claude.ai уже отказывала программе
+        (в «Подготовке» или в одном из последних бэкапов)."""
         conf = cfg.load_config()
         if conf.get("claude_via_browser"):
             return True
         if ((conf.get("last_prep") or {}).get("online") or {}).get("kind") == "blocked":
             return True
-        last = history.read(cfg.get_backup_dir(), 1)
-        return bool(last and (last[0].get("mode_a") or {}).get("kind") == "blocked")
+        return any((r.get("mode_a") or {}).get("kind") == "blocked"
+                   for r in history.read(cfg.get_backup_dir(), 20))
+
+    @staticmethod
+    def _remember_via_browser() -> None:
+        conf = cfg.load_config()
+        if not conf.get("claude_via_browser"):
+            conf["claude_via_browser"] = True
+            cfg.save_config(conf)
 
     def _start_browser_bridge(self):
         """Окно claude.ai + локальный мост для процесса бэкапа. None — не вышло."""
@@ -245,13 +253,14 @@ class Api:
             log.error("browser bridge failed", exc_info=True)
             return None
 
-    def _run_backup(self) -> None:
+    def _run_cli(self, via_browser: bool) -> tuple[int, dict | None]:
+        """Один прогон бэкапа отдельным процессом: (код, запись истории)."""
         started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         code = 1
         bridge = None
         try:
             env = _child_env(CDB_TRIGGER="manual")
-            if self._claude_via_browser():
+            if via_browser:
                 bridge = self._start_browser_bridge()
                 if bridge:
                     from .api_fetcher import BRIDGE_ENV
@@ -276,13 +285,27 @@ class Api:
                         closer()
                     except Exception:
                         log.debug("bridge close failed", exc_info=True)
-            self._busy.release()
         last = history.read(cfg.get_backup_dir(), 1)
         rec = last[0] if last and last[0].get("time", "") >= started else None
-        if rec and (rec.get("mode_a") or {}).get("kind") == "blocked":
-            conf = cfg.load_config()
-            conf["claude_via_browser"] = True
-            cfg.save_config(conf)
+        return code, rec
+
+    def _run_backup(self) -> None:
+        code, rec = 1, None
+        try:
+            via = self._claude_via_browser()
+            code, rec = self._run_cli(via)
+            if not via and rec and (rec.get("mode_a") or {}).get("kind") == "blocked":
+                # Защита claude.ai не пустила программу — сразу повторяем через окно
+                # браузера, чтобы пользователю не нажимать «Сделать бэкап» ещё раз
+                log.info("backup: отказ защиты claude.ai — повтор через окно браузера")
+                self._emit("log", line="claude.ai не пустил программу напрямую — "
+                                       "повторяю через окно claude.ai")
+                via = True
+                code, rec = self._run_cli(True)
+            if via:
+                self._remember_via_browser()
+        finally:
+            self._busy.release()
         self._emit("done", exit_code=(rec or {}).get("exit_code", code), record=rec)
 
     # ── папка ───────────────────────────────────────────────
