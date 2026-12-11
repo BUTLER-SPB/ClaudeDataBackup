@@ -384,7 +384,10 @@ function renderHero(){
   const why = (last.mode_a||{}).status!=='ok'
     ? (connected ? 'claude.ai подключён — сделайте бэкап, чтобы сохранить чаты'
        : (A_KIND[(last.mode_a||{}).kind] && (last.mode_a||{}).kind!=='auth'
-          ? `чаты claude.ai не сохранены — ${A_KIND[last.mode_a.kind]}` : 'чаты claude.ai не сохранены — подключите claude.ai'))
+          ? (last.mode_a.kind==='blocked'
+             ? 'чаты claude.ai не сохранены — нажмите «Сделать бэкап» и пройдите проверку claude.ai в открывшемся окне'
+             : `чаты claude.ai не сохранены — ${A_KIND[last.mode_a.kind]}`)
+          : 'чаты claude.ai не сохранены — подключите claude.ai'))
     : 'часть данных не сохранена';
   hero('warn','Сохранено частично', `${tail} · ${why}`);
 }

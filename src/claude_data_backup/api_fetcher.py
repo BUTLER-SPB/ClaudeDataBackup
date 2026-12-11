@@ -15,6 +15,7 @@ Fork changes (BUTLER-SPB):
 """
 from __future__ import annotations
 import json
+import os
 import time
 from pathlib import Path
 from typing import Callable, Iterator
@@ -30,6 +31,11 @@ log = get_logger(__name__)
 API_BASE = "https://claude.ai/api"
 CONVERSATIONS_PAGE_SIZE = 200
 CONVERSATIONS_MAX_PAGES = 500  # предохранитель от бесконечного цикла (100k чатов)
+# Мост к окну браузера (browser_bridge): окно бэкапа задаёт его процессу бэкапа,
+# когда защита claude.ai не пускает прямые запросы. Ждём долго: пользователь
+# может проходить проверку Cloudflare в этом окне.
+BRIDGE_ENV = "CDB_BROWSER_BRIDGE"
+BRIDGE_TIMEOUT_S = 900
 
 
 class ApiError(Exception):
@@ -86,6 +92,20 @@ def _denied_message(kind: str, code: int) -> str:
     return _("api.auth_fail", code=code)
 
 
+class _BridgeResponse:
+    """Ответ claude.ai, полученный окном браузера через мост (как requests.Response)."""
+
+    def __init__(self, d: dict):
+        self.status_code = int(d.get("status") or 0)
+        self.headers = requests.structures.CaseInsensitiveDict(
+            {k: v for k, v in (("content-type", d.get("content_type")),
+                               ("cf-mitigated", d.get("cf_mitigated"))) if v})
+        self.text = d.get("body") or ""
+
+    def json(self):
+        return json.loads(self.text)
+
+
 def _short_exc(e: BaseException) -> str:
     return f"{type(e).__name__}: {' '.join(str(e).split())[:200]}"
 
@@ -104,6 +124,12 @@ class ApiFetcher:
             self.sess.proxies.update(proxy)
             self.proxy_desc = proxy.get("https") or proxy.get("http") or str(proxy)
             log.info("Mode A: используется системный прокси %s", proxy)
+        self.bridge = os.environ.get(BRIDGE_ENV) or None
+        if self.bridge:
+            self._bridge_sess = requests.Session()
+            self._bridge_sess.trust_env = False      # мост на 127.0.0.1 — без прокси
+            self.proxy_desc = "окно браузера claude.ai"
+            log.info("Mode A: запросы идут через окно браузера claude.ai")
         self.sess.headers.update({
             "User-Agent": paths.get_user_agent(),
             "Accept": "application/json",
@@ -114,6 +140,18 @@ class ApiFetcher:
 
     # ---------- 内部 ----------
 
+    def _send(self, path: str, url: str):
+        """Один GET: напрямую или через окно браузера (мост)."""
+        if not getattr(self, "bridge", None):
+            return self.sess.get(url, timeout=30)
+        r = self._bridge_sess.get(f"{self.bridge}/fetch", params={"path": f"/api{path}"},
+                                  timeout=BRIDGE_TIMEOUT_S)
+        r.raise_for_status()
+        d = r.json()
+        if not d.get("status"):
+            raise requests.exceptions.ConnectionError(d.get("body") or "окно claude.ai не ответило")
+        return _BridgeResponse(d)
+
     def _get(self, path: str, retries: int = 3) -> dict | list:
         url = f"{API_BASE}{path}"
         backoff = 2.0
@@ -121,7 +159,7 @@ class ApiFetcher:
         last_status: int | None = None
         for attempt in range(retries):
             try:
-                resp = self.sess.get(url, timeout=30)
+                resp = self._send(path, url)
             except requests.exceptions.RequestException as e:
                 log.warning("Нет связи с claude.ai (%s, попытка %d/%d, прокси: %s): %s",
                             path, attempt + 1, retries, getattr(self, "proxy_desc", "?"), _short_exc(e))

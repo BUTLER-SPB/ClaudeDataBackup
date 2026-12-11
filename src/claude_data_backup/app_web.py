@@ -4,6 +4,9 @@
 (методы вызываются из JS как window.pywebview.api.<метод>(), события из Python
 приходят в window.onBackend). Бэкап и чтение ключа выполняются отдельными
 процессами — окно не может из-за них зависнуть.
+Если защита claude.ai не пускает прямые запросы, ручной бэкап ходит в claude.ai
+через отдельное окно браузера (browser_bridge); проверку Cloudflare в нём
+проходит пользователь.
 Если WebView недоступен, запускается запасное окно app_ru (customtkinter).
 """
 from __future__ import annotations
@@ -152,6 +155,8 @@ class Api:
             # иначе после отказа в Связке ключей пропал бы баннер «Разрешить доступ»
             r["key"], r["online"] = prev.get("key"), prev.get("online", {"checked": False})
         conf["last_prep"] = r
+        if (r.get("online") or {}).get("kind") == "blocked":
+            conf["claude_via_browser"] = True
         cfg.save_config(conf)
         return r
 
@@ -210,15 +215,52 @@ class Api:
         threading.Thread(target=self._run_backup, daemon=True).start()
         return {"started": True}
 
+    def _claude_via_browser(self) -> bool:
+        """Нужно ли окно браузера: защита claude.ai уже отказывала программе."""
+        conf = cfg.load_config()
+        if conf.get("claude_via_browser"):
+            return True
+        if ((conf.get("last_prep") or {}).get("online") or {}).get("kind") == "blocked":
+            return True
+        last = history.read(cfg.get_backup_dir(), 1)
+        return bool(last and (last[0].get("mode_a") or {}).get("kind") == "blocked")
+
+    def _start_browser_bridge(self):
+        """Окно claude.ai + локальный мост для процесса бэкапа. None — не вышло."""
+        try:
+            import webview
+            from . import cookies
+            from .browser_bridge import BridgeServer, BrowserSession
+            sk = cookies.get_session_key()
+            if not sk:
+                return None
+            sess = BrowserSession.open(webview, sk,
+                                       on_status=lambda m: self._emit("log", line=m))
+            srv = BridgeServer(sess.fetch).start()
+            log.info("backup: claude.ai через окно браузера")
+            self._emit("log", line="claude.ai: запросы идут через окно браузера "
+                                   "(защита claude.ai не пускает программу напрямую)")
+            return sess, srv
+        except Exception:
+            log.error("browser bridge failed", exc_info=True)
+            return None
+
     def _run_backup(self) -> None:
         started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         code = 1
+        bridge = None
         try:
+            env = _child_env(CDB_TRIGGER="manual")
+            if self._claude_via_browser():
+                bridge = self._start_browser_bridge()
+                if bridge:
+                    from .api_fetcher import BRIDGE_ENV
+                    env[BRIDGE_ENV] = bridge[1].url
             p = subprocess.Popen(
                 [_python_console(), "-m", "claude_data_backup.main", "--incremental"],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 encoding="utf-8", errors="replace",
-                env=_child_env(CDB_TRIGGER="manual"), creationflags=_NO_WINDOW)
+                env=env, creationflags=_NO_WINDOW)
             assert p.stdout is not None
             for line in p.stdout:
                 if line.strip():
@@ -228,9 +270,19 @@ class Api:
             log.error("backup failed", exc_info=True)
             self._emit("log", line=f"Не удалось запустить бэкап: {e}")
         finally:
+            if bridge:
+                for closer in (bridge[1].close, bridge[0].close):
+                    try:
+                        closer()
+                    except Exception:
+                        log.debug("bridge close failed", exc_info=True)
             self._busy.release()
         last = history.read(cfg.get_backup_dir(), 1)
         rec = last[0] if last and last[0].get("time", "") >= started else None
+        if rec and (rec.get("mode_a") or {}).get("kind") == "blocked":
+            conf = cfg.load_config()
+            conf["claude_via_browser"] = True
+            cfg.save_config(conf)
         self._emit("done", exit_code=(rec or {}).get("exit_code", code), record=rec)
 
     # ── папка ───────────────────────────────────────────────
