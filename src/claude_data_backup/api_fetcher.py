@@ -9,6 +9,9 @@ Fork changes (BUTLER-SPB):
   с удалённым — иначе обновлённые чаты навсегда «замерзали» в инкрементальном режиме.
 - list_organizations_for_backup: все организации с capability "chat", а не только orgs[0].
 - get_project / list_project_docs: бэкап знаний проектов (инструкции + документы).
+- ApiError.kind: почему claude.ai не ответил данными (ключ отклонён, нет связи,
+  отказ защиты или региона, не-JSON ответ). Раньше любой сбой проверки ключа
+  показывался как «sessionKey invalid», а окно предлагало перечитать ключ.
 """
 from __future__ import annotations
 import json
@@ -30,7 +33,61 @@ CONVERSATIONS_MAX_PAGES = 500  # предохранитель от бескон�
 
 
 class ApiError(Exception):
-    pass
+    """Ошибка claude.ai API.
+
+    kind — что случилось, для окна и истории:
+      auth          ключ не принят (401, или 403 с JSON-ошибкой авторизации)
+      blocked       отказ защиты claude.ai (403 со страницей проверки, cf-mitigated)
+      region        claude.ai не пускает из этой страны
+      network       нет связи: DNS, соединение сброшено, таймаут, TLS
+      bad_response  200, но вместо JSON страница (защита, прокси, портал Wi-Fi)
+      no_org        ключ принят, но организаций нет
+      http          прочее: 429/5xx после повторов, неожиданный код
+    """
+
+    def __init__(self, message: str, kind: str = "http", status: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.status = status
+
+
+_REGION_HINTS = ("unsupported_country", "unsupported country", "not available in your",
+                 "unavailable in your", "your region", "your country")
+
+
+def _body_snippet(resp, limit: int = 300) -> str:
+    """Начало тела ответа одной строкой — для журнала (ответ-ошибка, без ключа)."""
+    try:
+        text = resp.text or ""
+    except Exception:
+        return ""
+    return " ".join(text.split())[:limit]
+
+
+def classify_denied(resp) -> str:
+    """Тип отказа для ответа 401/403: auth, blocked или region."""
+    body = _body_snippet(resp, 2000).lower()
+    if any(h in body for h in _REGION_HINTS):
+        return "region"
+    if resp.headers.get("cf-mitigated"):
+        return "blocked"
+    if resp.status_code == 401:
+        return "auth"
+    ctype = (resp.headers.get("content-type") or "").lower()
+    # Ответ API об ошибке авторизации — JSON; HTML-страница — это защита/прокси
+    return "auth" if "json" in ctype else "blocked"
+
+
+def _denied_message(kind: str, code: int) -> str:
+    if kind == "region":
+        return _("api.err_region", code=code)
+    if kind == "blocked":
+        return _("api.err_blocked", code=code)
+    return _("api.auth_fail", code=code)
+
+
+def _short_exc(e: BaseException) -> str:
+    return f"{type(e).__name__}: {' '.join(str(e).split())[:200]}"
 
 
 class ApiFetcher:
@@ -42,8 +99,10 @@ class ApiFetcher:
         self.sess = requests.Session()
         # 自动检测并应用系统代理
         proxy = paths.detect_system_proxy()
+        self.proxy_desc = "нет"
         if proxy:
             self.sess.proxies.update(proxy)
+            self.proxy_desc = proxy.get("https") or proxy.get("http") or str(proxy)
             log.info("Mode A: используется системный прокси %s", proxy)
         self.sess.headers.update({
             "User-Agent": paths.get_user_agent(),
@@ -59,13 +118,29 @@ class ApiFetcher:
         url = f"{API_BASE}{path}"
         backoff = 2.0
         retried_403 = False
+        last_status: int | None = None
         for attempt in range(retries):
             try:
                 resp = self.sess.get(url, timeout=30)
-                if resp.status_code == 429:
-                    time.sleep(min(backoff, 30))
-                    backoff *= 2
-                    continue
+            except requests.exceptions.RequestException as e:
+                log.warning("Нет связи с claude.ai (%s, попытка %d/%d, прокси: %s): %s",
+                            path, attempt + 1, retries, getattr(self, "proxy_desc", "?"), _short_exc(e))
+                if attempt == retries - 1:
+                    raise ApiError(_("api.err_network", error=_short_exc(e)),
+                                   kind="network") from e
+                time.sleep(min(backoff, 30))
+                backoff *= 2
+                continue
+            last_status = resp.status_code
+            if resp.status_code == 429:
+                time.sleep(min(backoff, 30))
+                backoff *= 2
+                continue
+            if resp.status_code in (401, 403):
+                kind = classify_denied(resp)
+                log.warning("HTTP %d на %s: %s (cf-mitigated=%s, content-type=%s) тело: %s",
+                            resp.status_code, path, kind, resp.headers.get("cf-mitigated"),
+                            resp.headers.get("content-type"), _body_snippet(resp))
                 if resp.status_code == 403 and not retried_403:
                     # Бывает временный 403 от защиты claude.ai при частых запросах
                     # (видели: 200 и сразу за ним 403 на тот же URL) — одна пауза и повтор
@@ -73,33 +148,44 @@ class ApiFetcher:
                     log.warning("403 на %s — повтор через 5 с", path)
                     time.sleep(5)
                     continue
-                if resp.status_code == 401 or resp.status_code == 403:
-                    raise ApiError(_("api.auth_fail", code=resp.status_code))
-                if resp.status_code >= 500:
-                    time.sleep(min(backoff, 30))
-                    backoff *= 2
-                    continue
-                resp.raise_for_status()
-                return resp.json()
-            except requests.exceptions.RequestException as e:
-                if attempt == retries - 1:
-                    raise ApiError(_("api.request_fail", url=url, error=str(e))) from e
+                raise ApiError(_denied_message(kind, resp.status_code),
+                               kind=kind, status=resp.status_code)
+            if resp.status_code >= 500:
                 time.sleep(min(backoff, 30))
                 backoff *= 2
-        raise ApiError(_("api.max_retries", url=url))
+                continue
+            if resp.status_code >= 400:
+                log.warning("HTTP %d на %s, тело: %s", resp.status_code, path, _body_snippet(resp))
+                raise ApiError(_("api.request_fail", url=url, error=f"HTTP {resp.status_code}"),
+                               kind="http", status=resp.status_code)
+            try:
+                return resp.json()
+            except ValueError:
+                ctype = resp.headers.get("content-type") or "?"
+                log.warning("Не JSON на %s: HTTP %d, content-type=%s, тело: %s",
+                            path, resp.status_code, ctype, _body_snippet(resp))
+                raise ApiError(_("api.err_bad_response", code=resp.status_code, ctype=ctype),
+                               kind="bad_response", status=resp.status_code)
+        log.warning("claude.ai не ответил на %s после %d попыток (последний код %s)",
+                    path, retries, last_status)
+        raise ApiError(_("api.max_retries", url=url), kind="http", status=last_status)
 
     # ---------- 公共 API ----------
 
     def probe(self) -> bool:
         """快速判断 sessionKey 是否有效。Список организаций запоминается —
-        list_organizations() не делает повторный запрос."""
+        list_organizations() не делает повторный запрос.
+        Почему проверка не прошла — в self.probe_error (ApiError с kind)."""
+        self.probe_error = None
         try:
             r = self._get("/organizations", retries=2)
-        except ApiError:
+        except ApiError as e:
+            self.probe_error = e
             return False
         if isinstance(r, list) and r:
             self._orgs_cache = r
             return True
+        self.probe_error = ApiError(_("api.err_no_org"), kind="no_org")
         return False
 
     def list_organizations(self) -> list[dict]:

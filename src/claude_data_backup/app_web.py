@@ -79,7 +79,7 @@ def _compact_prep(r: dict) -> dict:
                 "saved_at": (k.get("stored") or {}).get("saved_at")},
         "online": {"checked": on.get("checked"), "ok": on.get("ok"),
                    "orgs": on.get("orgs"), "org_names": on.get("org_names", []),
-                   "error": on.get("error")},
+                   "error": on.get("error"), "kind": on.get("kind")},
         "code": {"found": c.get("found"), "dir": c.get("projects_dir"),
                  "sessions": (c.get("sessions") or {}).get("real", 0)},
     }

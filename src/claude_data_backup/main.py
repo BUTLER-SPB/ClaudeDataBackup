@@ -145,8 +145,17 @@ def _run_mode_a_core(out_root: Path, logger: Callable[[str], None],
     fetcher = ApiFetcher(sk)
     logger(_("main.mode_a_checking"))
     if not fetcher.probe():
-        logger(_("main.mode_a_invalid"))
-        return {}, {"status": "skipped", "reason": _("main.mode_a_skipped_invalid")}, 0, 0
+        err = getattr(fetcher, "probe_error", None)
+        kind = getattr(err, "kind", "auth")
+        if kind == "auth":
+            logger(_("main.mode_a_invalid"))
+            return {}, {"status": "skipped", "reason": _("main.mode_a_skipped_invalid"),
+                        "kind": kind}, 0, 0
+        # Не ключ: нет связи, отказ защиты/региона и т.п. — это ошибка прогона,
+        # а не «sessionKey invalid» (окно не должно просить перечитать ключ)
+        reason = str(err) if err else _("main.mode_a_skipped_invalid")
+        logger(_("main.mode_a_probe_fail", reason=reason))
+        return {}, {"status": "error", "reason": reason, "kind": kind}, 0, 0
 
     try:
         orgs = fetcher.list_organizations_for_backup()
@@ -1134,6 +1143,8 @@ def _determine_exit_code_modes(stats: dict, modes: str) -> int:
         is_auth_issue = ("no_key" in reason_str or "sessionKey" in reason_str
                          or "sessionkey" in reason_str.lower()
                          or "invalid" in reason_str)
+        if stats.get("mode_a", {}).get("kind") not in (None, "auth"):
+            is_auth_issue = False       # связь/защита/регион — не проблема ключа
         if a_status == "skipped" and is_auth_issue:
             mode_a_auth_fail = True
         elif a_status == "ok":

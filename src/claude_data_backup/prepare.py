@@ -27,12 +27,29 @@ def _check_writable(d: Path) -> tuple[bool, str]:
         return False, str(e)
 
 
+# Причина неудачной проверки ключа для окна (kind из ApiError)
+ONLINE_ERRORS = {
+    "auth": "Ключ не принят claude.ai (выход из аккаунта или ключ устарел)",
+    "network": "Нет связи с claude.ai из программы бэкапа. Если Claude Desktop работает "
+               "через VPN или прокси, программе нужен тот же путь",
+    "blocked": "Защита claude.ai отклонила запрос программы (HTTP 403). Ключ, скорее всего, в порядке",
+    "region": "claude.ai не пускает из этого региона (HTTP 403). Программе нужен VPN",
+    "bad_response": "claude.ai ответил страницей вместо данных — вероятно, защита или прокси",
+    "no_org": "claude.ai не вернул ни одной организации для этого аккаунта",
+    "http": "claude.ai не ответил (ошибка сервера или лимит запросов). Попробуйте позже",
+}
+
+
 def _verify_online(sk: str) -> dict:
     from .api_fetcher import ApiError, ApiFetcher
     try:
         f = ApiFetcher(sk, sleep_between=0)
         if not f.probe():
-            return {"checked": True, "ok": False, "error": "Ключ не принят claude.ai (выход из аккаунта или ключ устарел)"}
+            err = getattr(f, "probe_error", None)
+            kind = getattr(err, "kind", "auth")
+            return {"checked": True, "ok": False, "kind": kind,
+                    "error": ONLINE_ERRORS.get(kind, ONLINE_ERRORS["auth"]),
+                    "detail": str(err) if err else ""}
         orgs = f.list_organizations()
         return {"checked": True, "ok": True, "orgs": len(orgs),
                 "org_names": [o.get("name", "") for o in orgs][:5]}

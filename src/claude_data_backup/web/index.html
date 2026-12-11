@@ -346,7 +346,9 @@ const T = () => TXT[isMac() ? 'mac' : 'win'];
 /* ── отрисовка ─────────────────────────────────── */
 function needKey(){ const k=S?.prep?.key, o=S?.prep?.online; if(!S?.prep?.desktop?.found) return false;
   if(k && !k.found && k.error==='keychain') return true;
-  if(k && !k.found && k.locked) return true; if(k?.source==='stored' && o?.checked && !o.ok) return true; return false; }
+  if(k && !k.found && k.locked) return true; if(k?.source==='stored' && o?.checked && !o.ok && (!o.kind || o.kind==='auth')) return true; return false; }
+/* почему не скачались чаты claude.ai (kind из api_fetcher.ApiError) */
+const A_KIND={auth:'ключ не принят',network:'нет связи с claude.ai',blocked:'отказ защиты claude.ai',region:'claude.ai не пускает из региона',bad_response:'claude.ai ответил не данными',no_org:'нет организаций',http:'claude.ai не ответил'};
 
 function renderSources(){
   const p=S.prep;
@@ -380,7 +382,9 @@ function renderHero(){
   if(last.exit_code===0){ hero('ok','Всё сохранено', tail); return; }
   const connected = S.prep?.online?.ok || (S.prep?.key?.found && !S.prep?.online?.checked);
   const why = (last.mode_a||{}).status!=='ok'
-    ? (connected ? 'claude.ai подключён — сделайте бэкап, чтобы сохранить чаты' : 'чаты claude.ai не сохранены — подключите claude.ai')
+    ? (connected ? 'claude.ai подключён — сделайте бэкап, чтобы сохранить чаты'
+       : (A_KIND[(last.mode_a||{}).kind] && (last.mode_a||{}).kind!=='auth'
+          ? `чаты claude.ai не сохранены — ${A_KIND[last.mode_a.kind]}` : 'чаты claude.ai не сохранены — подключите claude.ai'))
     : 'часть данных не сохранена';
   hero('warn','Сохранено частично', `${tail} · ${why}`);
 }
@@ -412,6 +416,7 @@ function renderHistory(){
     const res = ec===0?'Успешно':ec===4?'Частично':ec===3?'Нет доступа к claude.ai':'Ошибка';
     const a=r.mode_a||{}, c=r.mode_c||{}, tags=[];
     if(a.status==='ok') tags.push(`claude.ai +${a.new||0}${a.updated?` · обновлено ${a.updated}`:''}`);
+    else if(A_KIND[a.kind]) tags.push(`claude.ai: ${A_KIND[a.kind]}`);
     if(c.status==='ok') tags.push(`Claude Code +${c.new||0}`);
     if(r.error) tags.push('см. журнал');
     return `<div class="item"><span class="dot ${cls}"></span><div class="item-main"><div class="item-title">${dayLabel(d)}, ${hm(d)} · ${res}</div>

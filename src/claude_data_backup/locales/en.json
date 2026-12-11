@@ -189,6 +189,12 @@
   "api.auth_fail": "Authentication failed ({code}) — sessionKey is invalid or account is banned",
   "api.request_fail": "Request to {url} failed: {error}",
   "api.max_retries": "Request to {url} failed (max retries exceeded)",
+  "api.err_network": "No connection to claude.ai from the backup program ({error}). If Claude Desktop works through a VPN or proxy, this program needs the same route",
+  "api.err_blocked": "claude.ai protection rejected the request (HTTP {code}) — the sessionKey itself is probably fine",
+  "api.err_region": "claude.ai refused access from this region (HTTP {code}) — the program needs a VPN",
+  "api.err_bad_response": "claude.ai returned a page instead of data (HTTP {code}, {ctype}) — protection or proxy",
+  "api.err_no_org": "claude.ai returned no organizations for this account",
+  "main.mode_a_probe_fail": "[Mode A] claude.ai check failed: {reason}. Skipping.",
   "api.fetch_error": "fetch_conversation returned non-dict: {type}",
   "api.proxy_detect": "File download using proxy: {proxy}",
 

@@ -284,7 +284,10 @@ class SimpleApp:
             self._st("account", OK, f"вход подтверждён, организаций: {on.get('orgs', 0)}"
                      + (f" ({names})" if names else ""))
         elif on.get("checked"):
-            need_restart = need_restart or (k.get("source") == "stored" and bool(d["found"]))
+            # Перечитать ключ (с перезапуском Desktop) имеет смысл, только если не принят
+            # сам ключ; при «нет связи»/«отказ защиты» новый ключ не поможет
+            need_restart = need_restart or (k.get("source") == "stored" and bool(d["found"])
+                                            and on.get("kind", "auth") == "auth")
             self._st("account", BAD, on.get("error", "ошибка"))
         else:
             self._st("account", IDLE, "не проверялся (нет ключа)")

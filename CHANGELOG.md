@@ -1,7 +1,12 @@
 # Changelog
 
-## Не выпущено — fork BUTLER-SPB (2026-12-11)
+## v0.6.2 — fork BUTLER-SPB (2026-12-11)
 
+- fix: чаты claude.ai не скачивались, а программа писала «sessionKey invalid», хотя ключ был в порядке: так показывался любой сбой проверки — нет связи с claude.ai, 403 от защиты, отказ по региону, страница вместо JSON. Теперь причина определяется (`ApiError.kind`: `auth`, `network`, `blocked`, `region`, `bad_response`, `no_org`, `http`) и видна в окне («Аккаунт», «Сохранено частично», теги истории), в `history.jsonl` (`mode_a.kind`) и в журнале
+- fix: при сбое связи или отказе защиты окно больше не предлагает перечитать ключ (это закрывало Claude Desktop и не помогало). Предложение остаётся только для `auth`
+- fix: в журнал пишутся код ответа, `cf-mitigated`, `content-type` и начало тела ответа-ошибки, а при отсутствии связи — тип ошибки и прокси
+- fix: сбой не по ключу в Mode A — статус `error` (итог «частично»), а не `skipped` с «sessionKey invalid»
+- tests: `tests/test_api_errors.py`
 - fix: установщик `scripts/install.ps1` падал с «Python 3.12 not found after install», если в пути профиля есть кириллица (`C:\Users\Администратор`): PowerShell читал путь от `uv python find` в кодировке консоли (cp866), а uv печатает UTF-8. Теперь вывод читается как UTF-8 и Python пишет в UTF-8 (`PYTHONUTF8=1`) — только в этой сессии PowerShell
 
 ## v0.6.1 — fork BUTLER-SPB (2026-11-24)

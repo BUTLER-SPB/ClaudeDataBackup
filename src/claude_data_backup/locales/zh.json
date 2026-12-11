@@ -189,6 +189,12 @@
   "api.auth_fail": "认证失败（{code}）——sessionKey 无效或账号已封",
   "api.request_fail": "请求 {url} 失败: {error}",
   "api.max_retries": "请求 {url} 失败（超出重试次数）",
+  "api.err_network": "备份程序无法连接 claude.ai（{error}）。如果 Claude Desktop 通过 VPN 或代理联网，本程序也需要同样的线路",
+  "api.err_blocked": "claude.ai 防护拒绝了请求（HTTP {code}）——sessionKey 本身可能没问题",
+  "api.err_region": "claude.ai 拒绝该地区访问（HTTP {code}）——本程序需要 VPN",
+  "api.err_bad_response": "claude.ai 返回了网页而不是数据（HTTP {code}，{ctype}）——防护或代理",
+  "api.err_no_org": "claude.ai 未返回该账号的组织",
+  "main.mode_a_probe_fail": "[Mode A] claude.ai 检查失败：{reason}。跳过。",
   "api.fetch_error": "fetch_conversation 返回非 dict: {type}",
   "api.proxy_detect": "文件下载使用代理: {proxy}",
 
