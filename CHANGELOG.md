@@ -1,5 +1,9 @@
 # Changelog
 
+## Не выпущено — fork BUTLER-SPB (2026-12-11)
+
+- fix: установщик `scripts/install.ps1` падал с «Python 3.12 not found after install», если в пути профиля есть кириллица (`C:\Users\Администратор`): PowerShell читал путь от `uv python find` в кодировке консоли (cp866), а uv печатает UTF-8. Теперь вывод читается как UTF-8 и Python пишет в UTF-8 (`PYTHONUTF8=1`) — только в этой сессии PowerShell
+
 ## v0.6.1 — fork BUTLER-SPB (2026-11-24)
 
 - fix: сессии Claude Code кладутся в бэкап обычной копией, а не hardlink. У hardlink одна запись файла с оригиналом, и если папка бэкапа в облаке (Яндекс.Диск, OneDrive), облако превращает в плейсхолдер и оригинал в `~/.claude/projects` — Claude Desktop не открывает сессию («looks like a link or a placeholder, not a regular file»). Копия обновляется, только если сессия изменилась (размер и время), пишется через временный файл и `os.replace`; старые hardlink в бэкапе заменяются копиями

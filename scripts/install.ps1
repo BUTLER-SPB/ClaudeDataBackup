@@ -31,6 +31,15 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Paths printed by uv and python ("uv python find", the icon path) are read
+# back by PowerShell, which decodes native output with the console code page
+# (cp866 on a Russian Windows). uv prints UTF-8, so a profile path with
+# non-ASCII letters (C:\Users\<Cyrillic name>) came back garbled and
+# "Python 3.12 not found after install" was thrown. Read it as UTF-8 and make
+# python print UTF-8 too. Both settings live only in this PowerShell session.
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+$env:PYTHONUTF8 = "1"
+
 $Base     = Join-Path $env:LOCALAPPDATA "ClaudeDataBackup"
 $AppDir   = Join-Path $Base "app"
 $VenvDir  = Join-Path $Base "venv"
