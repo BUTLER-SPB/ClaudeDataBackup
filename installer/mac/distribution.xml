@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Бэкап Claude</title>
+  <welcome file="welcome.html" mime-type="text/html"/>
+  <conclusion file="conclusion.html" mime-type="text/html"/>
+  <!-- Только для этого пользователя: пароль администратора не нужен -->
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
+  <choices-outline><line choice="app"/></choices-outline>
+  <choice id="app" title="Бэкап Claude"><pkg-ref id="com.butler.claudebackup.pkg"/></choice>
+  <pkg-ref id="com.butler.claudebackup.pkg" version="@VERSION@" onConclusion="none">app.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Запускается установщиком macOS от имени пользователя; рядом лежат install.sh и архивы
+set -u
+cd "$(dirname "$0")" || exit 1
+LOG="$HOME/Library/Logs/ClaudeBackup-install.log"
+mkdir -p "$(dirname "$LOG")"
+ARCH=x86_64
+[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] && ARCH=arm64
+if ./install.sh --bundle "$PWD/bundle-$ARCH.tar.gz" > "$LOG" 2>&1; then exit 0; fi
+osascript -e 'display alert "Установить «Бэкап Claude» не получилось" message "Прежняя версия, если она была, не тронута. Перезагрузите Mac и попробуйте ещё раз. Если не поможет, пришлите тому, кто дал вам программу, файл ClaudeBackup-install.log из папки ~/Library/Logs." as critical giving up after 120' >/dev/null 2>&1
+exit 1

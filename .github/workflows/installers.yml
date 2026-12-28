@@ -1,0 +1,143 @@
+name: Installers
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Новая отправка отменяет прежнюю проверку: Mac у GitHub в дефиците
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -q -e ".[dev]"
+      # С настоящим rclone: иначе тесты Яндекс.Диска пропускаются
+      - run: python -c "from claude_data_backup import cloud; print(cloud.ensure_rclone())"
+      - run: python -m pytest -q
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build setup
+        run: .\installer\build.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ClaudeBackup-Setup
+          path: dist/ClaudeBackup-Setup.exe
+
+  setup:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: clean-win10, os: windows-2022, args: "" }
+          - { name: upgrade-win11, os: windows-2025, args: "-Upgrade" }
+    name: setup (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      REF_NAME: ${{ github.head_ref || github.ref_name }}
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-Setup
+          path: dist
+      - name: Install, update, break, repair, uninstall
+        run: .\installer\test-setup.ps1 ${{ matrix.args }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-${{ matrix.name }}
+          path: shots/
+          if-no-files-found: ignore
+
+  # Всё на одном Mac: свободный у GitHub приходится ждать подолгу
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q uv -e ".[dev]"
+      - run: python -c "from claude_data_backup import cloud; print(cloud.ensure_rclone())"
+      - run: python -m pytest -q
+      - run: rm -rf ~/.claude-data-backup   # дальше — как на чистом Mac
+      - run: softwareupdate --install-rosetta --agree-to-license || true
+      - run: installer/mac/build-bundle.sh arm64
+      - run: installer/mac/build-bundle.sh x86_64
+      - run: installer/mac/build-pkg.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ClaudeBackup-pkg
+          path: dist/ClaudeBackup.pkg
+          compression-level: 0
+      - name: Clean Mac
+        run: installer/mac/test-pkg.sh
+      - name: Update from 0.9.0
+        run: installer/mac/test-pkg.sh upgrade
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-mac
+          path: shots/
+          if-no-files-found: ignore
+
+  mac-intel:   # только вручную: Mac на Intel у GitHub почти не бывает свободен
+    if: github.event_name == 'workflow_dispatch'
+    needs: mac
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-pkg
+          path: dist
+      - run: installer/mac/test-pkg.sh
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [tests, setup, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-Setup
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-pkg
+      - run: >-
+          gh release create "$TAG" ClaudeBackup-Setup.exe ClaudeBackup.pkg --verify-tag --title "Бэкап Claude $TAG" --notes "Windows: ClaudeBackup-Setup.exe. macOS: ClaudeBackup.pkg. Скачайте и запустите. Что нового — в CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
