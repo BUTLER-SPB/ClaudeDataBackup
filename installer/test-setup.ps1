@@ -79,6 +79,7 @@ Check (Test-Path $app) "app installed"
 foreach ($l in $links) { Check (Test-Path $l) "shortcut $l" }
 $base = "$env:LOCALAPPDATA\ClaudeDataBackup"
 $pyhome = (Select-String -Path "$venv\pyvenv.cfg" -Pattern "^home = (.+)$").Matches[0].Groups[1].Value
+Check (Test-Path "$base\uv\uv.exe") "own uv"
 Check ($pyhome.StartsWith("$base\python\cpython-3.12.")) "own Python, no junction: $pyhome"
 if ($env:IS_TAG -ne "true") { Check (Select-String -Path $wlog -SimpleMatch "($env:REF_NAME)" -Quiet) "installed the code under test" }
 # Finish with the "open the app" box ticked

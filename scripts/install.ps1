@@ -112,8 +112,9 @@ $UvExe = Join-Path $UvDir "uv.exe"
 if (-not (Test-Path $UvExe)) {
     Step "Installing uv (from astral.sh)..."
     $ps = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    $get = '$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; $ErrorActionPreference = "Stop"; ' +
-        '[Net.ServicePointManager]::SecurityProtocol = "Tls12"; irm https://astral.sh/uv/install.ps1 | iex'
+    # Single quotes only: Windows PowerShell drops double quotes in arguments
+    $get = '$env:PSModulePath = $PSHOME + ''\Modules;'' + $env:PSModulePath; $ErrorActionPreference = ''Stop''; ' +
+        '[Net.ServicePointManager]::SecurityProtocol = ''Tls12''; irm https://astral.sh/uv/install.ps1 | iex'
     try {
         $env:UV_UNMANAGED_INSTALL = $UvDir
         Invoke-Retry "uv download" {
