@@ -40,6 +40,10 @@ $ProgressPreference = "SilentlyContinue"
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
 $env:PYTHONUTF8 = "1"
 
+# Started from PowerShell 7, Windows PowerShell 5.1 inherits its module path and
+# then cannot load its own modules ("Get-ExecutionPolicy ... could not be loaded").
+if ($PSVersionTable.PSEdition -ne "Core") { $env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath" }
+
 $Base     = Join-Path $env:LOCALAPPDATA "ClaudeDataBackup"
 $AppDir   = Join-Path $Base "app"
 $VenvDir  = Join-Path $Base "venv"

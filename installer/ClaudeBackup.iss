@@ -40,6 +40,7 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [Messages]
 ru.WelcomeLabel1=Бэкап Claude
 ru.WelcomeLabel2=Программа сохраняет чаты claude.ai и сессии Claude Code, а потом помогает их восстановить.%n%nНужен интернет. Установка занимает 1–3 минуты, права администратора не нужны.%n%nЕсли программа уже стоит, она обновится: бэкапы и настройки сохранятся. Открытая программа закроется, поэтому дождитесь конца бэкапа, если он идёт.
+ru.ClickNext=Нажмите «Установить», чтобы начать, или «Отмена», чтобы выйти.
 ru.FinishedHeadingLabel=Готово
 ru.FinishedLabel=«Бэкап Claude» установлен. Ярлык Claude Backup — на рабочем столе и в меню «Пуск».
 ru.FinishedLabelNoIcons=«Бэкап Claude» установлен. Ярлык Claude Backup — на рабочем столе и в меню «Пуск».

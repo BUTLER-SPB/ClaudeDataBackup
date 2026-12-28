@@ -13,7 +13,7 @@ SID = "11111111-1111-1111-1111-111111111111"
 
 def w(p: Path, text: str, mtime: int | None = None) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    p.write_text(text, encoding="utf-8", newline="\n")
     if mtime:
         os.utime(p, (mtime, mtime))
     return p
@@ -137,7 +137,7 @@ def test_restore_on_other_computer_and_account(old, tmp_path):
     proj = str(new.home / "work")
     f = new.code / "projects" / snapshot.encode_project(proj)
     rows = [json.loads(x) for x in (f / f"{SID}.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [x["cwd"] for x in rows] == [proj, proj + "/sub"]
+    assert [x["cwd"] for x in rows] == [proj, str(new.home / "work" / "sub")]
     assert str(old.home / "work") in rows[1]["message"]          # текст переписки не тронут
     assert int((f / f"{SID}.jsonl").stat().st_mtime) == 1_700_000_000
     assert (f / SID / "subagents" / "agent-a.jsonl").is_file()
@@ -241,6 +241,7 @@ def test_windows_snapshot_to_linux(tmp_path):
     r = snapshot.restore(s, home=new.home, **new.dirs)
     assert r.missing == [{"path": "D:\\WORKS\\Проект", "now": "D:\\WORKS\\Проект", "sessions": 1}]
     r = snapshot.restore(s, apply=True, mapping=[("D:\\WORKS", "/srv/git")], home=new.home, **new.dirs)
+    assert not r.error and not r.damaged and not r.failed
     got = list((new.code / "projects").glob("*/*.jsonl"))
     assert [g.parent.name for g in got] == [snapshot.encode_project("/srv/git/Проект")]
     assert json.loads(got[0].read_text(encoding="utf-8"))["cwd"] == "/srv/git/Проект"

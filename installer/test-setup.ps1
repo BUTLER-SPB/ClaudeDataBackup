@@ -37,7 +37,8 @@ $sh = New-Object -ComObject WScript.Shell
 $title = (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle } | Select-Object -First 1)
 Check $title "wizard window is visible"
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
-for ($i = 0; $i -lt 150 -and -not (Test-Path $unkey); $i++) { Start-Sleep 2; if ($i -in 1, 5, 12) { Shot "2-progress-$i" } }
+for ($i = 0; $i -lt 150 -and -not (Test-Path $unkey); $i++) { Start-Sleep 2; if ($i -in 1, 5, 12) { Shot "2-progress-$i" }
+    if (Select-String -Path shots\wizard.log -Pattern "PrepareToInstall failed" -Quiet) { Shot "failed"; Get-Content shots\wizard.log -Tail 40; throw "FAIL  wizard could not install" } }
 Start-Sleep 3; Shot "3-finish"
 Check (Test-Path $unkey) "listed in Windows Apps"
 Check (Test-Path $app) "app installed"
