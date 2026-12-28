@@ -30,13 +30,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
       - name: Build setup
-        run: |
-          $v = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DAppVersion=$v" installer\ClaudeBackup.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        run: .\installer\build.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: ClaudeBackup-Setup

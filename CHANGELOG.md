@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.2 — fork BUTLER-SPB (2026-12-28)
+
+- feat(windows): `ClaudeBackup-Setup.exe` ставит без интернета — Python, библиотеки и программа лежат внутри (`installer/build.ps1`). Раньше установка зависала там, где серверы с пакетами не отвечают
+- fix(windows): установка одной строкой берёт uv и Python с GitHub, а не с astral.sh, и бросает зависшее соединение через 20 секунд
+- ci: установка и обновление проверяются с недоступными серверами
+
 ## v0.9.1 — fork BUTLER-SPB (2026-12-28)
 
 - feat(windows): установщик с окном `ClaudeBackup-Setup.exe` (`installer/ClaudeBackup.iss`, Inno Setup): ставит и обновляет без командной строки, удаление — через «Приложения» Windows. Внутри тот же `scripts/install.ps1`

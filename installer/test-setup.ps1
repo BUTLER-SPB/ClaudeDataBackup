@@ -4,10 +4,13 @@ param([switch]$Upgrade)   # start from version 0.9.0 instead of a clean PC
 
 $ErrorActionPreference = "Stop"
 if (-not $env:GITHUB_ACTIONS) { throw "CI only" }
-# Install the code under test, not main. Also set for the user: "runas" starts with that environment.
-if ($env:IS_TAG -ne "true") {
-    $env:CDB_REF = $env:REF_NAME
-    [Environment]::SetEnvironmentVariable("CDB_REF", $env:REF_NAME, "User")
+# Networks where servers do not answer: the connection hangs, as at some providers.
+$hosts = "$env:SystemRoot\System32\drivers\etc\hosts"; $hostsWas = Get-Content $hosts -Raw
+$astral = "astral.sh", "releases.astral.sh"
+$all = $astral + "github.com", "codeload.github.com", "raw.githubusercontent.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "pypi.org", "files.pythonhosted.org"
+function Set-Blocked([string[]]$names) {
+    Set-Content $hosts ($hostsWas + "`r`n" + (($names | ForEach-Object { "10.255.255.1 $_" }) -join "`r`n")) -Encoding ascii
+    ipconfig /flushdns | Out-Null
 }
 # People run setup without admin rights, but the CI user is an admin, and Windows treats
 # the two differently (folder junctions). This starts a program with plain user rights.
@@ -61,6 +64,11 @@ if ($Upgrade) {
     Check ($j.LinkType -eq "Junction") "old environment goes through a junction"
 }
 
+# No internet for everything below, up to the online installer
+Set-Blocked $all
+curl.exe -s -m 5 -o NUL https://pypi.org/
+Check ($LASTEXITCODE -ne 0) "package servers are unreachable"
+
 # 1. The wizard as a person sees it: no admin rights, click through with the keyboard
 Start-Plain "wizard" "start `"`" `"$setup`" /LOG=$wlog"
 for ($i = 0; $i -lt 30 -and -not (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle }); $i++) { Start-Sleep 1 }
@@ -71,17 +79,17 @@ $sh = New-Object -ComObject WScript.Shell
 $title = (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle } | Select-Object -First 1)
 Check $title "wizard window is visible"
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
+$t0 = Get-Date
 for ($i = 0; $i -lt 150 -and -not (Test-Path $unkey); $i++) { Start-Sleep 2; if ($i -in 1, 5, 12) { Shot "2-progress-$i" }
     if (Select-String -Path $wlog -Pattern "PrepareToInstall failed" -Quiet) { Shot "failed"; Copy-Item $wlog shots\; Get-Content $wlog -Tail 40; throw "FAIL  wizard could not install" } }
+"OK    installed in $([int]((Get-Date) - $t0).TotalSeconds) s"
 Start-Sleep 3; Shot "3-finish"
 Check (Test-Path $unkey) "listed in Windows Apps"
 Check (Test-Path $app) "app installed"
 foreach ($l in $links) { Check (Test-Path $l) "shortcut $l" }
 $base = "$env:LOCALAPPDATA\ClaudeDataBackup"
 $pyhome = (Select-String -Path "$venv\pyvenv.cfg" -Pattern "^home = (.+)$").Matches[0].Groups[1].Value
-Check (Test-Path "$base\uv\uv.exe") "own uv"
 Check ($pyhome.StartsWith("$base\python\cpython-3.12.")) "own Python, no junction: $pyhome"
-if ($env:IS_TAG -ne "true") { Check (Select-String -Path $wlog -SimpleMatch "($env:REF_NAME)" -Quiet) "installed the code under test" }
 # Finish with the "open the app" box ticked
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
 for ($i = 0; $i -lt 30 -and -not (App-Processes).Count; $i++) { Start-Sleep 1 }
@@ -97,14 +105,30 @@ Check ((App-Processes).Count -eq 0) "open app was closed for the update"
 & "$venv\Scripts\python.exe" -c "import claude_data_backup as c; print('version', c.__version__)"
 Check ($LASTEXITCODE -eq 0) "package imports after the update"
 
-# 3. No internet source: a clear failure, exit code not 0, the old app still there
-$ref = $env:CDB_REF; $env:CDB_REF = "no-such-branch"
+# 3. The old version cannot be replaced (a file is held by another program): said so, and it still works
+$h = [IO.File]::Open("$venv\pyvenv.cfg", "Open", "Read", "Read")
 $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LOG=$PWD\shots\fail.log" -PassThru -Wait
-Check ($p.ExitCode -ne 0) "download failure is reported (exit $($p.ExitCode))"
-Check (Test-Path $app) "failed update keeps the installed app"
-$env:CDB_REF = $ref
+$h.Close()
+Check ($p.ExitCode -ne 0) "failure is reported (exit $($p.ExitCode))"
+& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
+Check ($LASTEXITCODE -eq 0) "failed update keeps the old version working"
 
-# 3b. A package that cannot be installed: the previous version comes back and works
+# 3a. A broken environment heals
+Remove-Item "$venv\Scripts\python.exe", (Get-ChildItem "$base\python" -Recurse -Filter python312.dll | Select-Object -First 1).FullName -Force
+Run-Setup "repair.log"
+& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
+Check ($LASTEXITCODE -eq 0) "broken environment was repaired"
+
+# 3b. The one-line installer from the internet, where astral.sh does not answer
+Set-Blocked $astral
+$ref = if ($env:IS_TAG -eq "true") { "main" } else { $env:REF_NAME }
+$t0 = Get-Date
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 -Ref $ref -NoLaunch
+Check ($LASTEXITCODE -eq 0) "online installer works without astral.sh, $([int]((Get-Date) - $t0).TotalSeconds) s"
+& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
+Check ($LASTEXITCODE -eq 0) "app installed online starts"
+
+# 3c. A package that cannot be installed: the previous version comes back and works
 $bad = "$env:RUNNER_TEMP\bad"; New-Item -ItemType Directory -Force $bad | Out-Null
 Copy-Item pyproject.toml, README.md, src $bad -Recurse -Force
 (Get-Content "$bad\pyproject.toml" -Raw).Replace('"requests>=2.31"', '"requests>=999"') | Set-Content "$bad\pyproject.toml"
@@ -113,11 +137,7 @@ Check ($LASTEXITCODE -ne 0) "bad package is reported"
 & "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
 Check ($LASTEXITCODE -eq 0) "previous version was put back and works"
 
-# 3c. A broken environment heals
-Remove-Item "$venv\Scripts\python.exe", (Get-ChildItem "$base\python" -Recurse -Filter python312.dll | Select-Object -First 1).FullName -Force
-Run-Setup "repair.log"
-& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
-Check ($LASTEXITCODE -eq 0) "broken environment was repaired"
+Set-Content $hosts $hostsWas -Encoding ascii; ipconfig /flushdns | Out-Null
 
 # 4. Uninstall keeps settings
 $cfg = "$env:USERPROFILE\.claude-data-backup"

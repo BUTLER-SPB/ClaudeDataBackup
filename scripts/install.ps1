@@ -15,6 +15,8 @@
 
   Options (when running the file directly):
     -Ref <branch>   install another branch (default: main)
+    -Bundle <zip>   take Python and all packages from this file, no internet
+                    (ClaudeBackup-Setup.exe works this way, see installer\)
     -NoLaunch       do not start the app after install
     -Uninstall      remove app, shortcuts and the daily task (backups are kept)
 
@@ -25,6 +27,7 @@ param(
     [string]$Ref = $(if ($env:CDB_REF) { $env:CDB_REF } else { "main" }),
     [string]$Repo = "BUTLER-SPB/ClaudeDataBackup",
     [string]$SourceDir = "",
+    [string]$Bundle = "",
     [switch]$NoLaunch,
     [switch]$Uninstall
 )
@@ -90,6 +93,25 @@ function Invoke-Retry([string]$What, [scriptblock]$Action) {
     }
 }
 
+# Downloads a file from the first address that works. A stalled connection is
+# dropped after 20 seconds: some providers let a connection open and then
+# deliver nothing, and Invoke-WebRequest would wait for minutes.
+function Get-File([string[]]$Urls, [string]$Out) {
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path $curl) {
+        foreach ($u in $Urls) {
+            & $curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 20 -o $Out $u
+            if ($LASTEXITCODE -eq 0) { return }
+        }
+    }
+    # No curl (old Windows 10), or a proxy that only Windows itself knows about
+    $last = $null
+    foreach ($u in $Urls) {
+        try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $Out -TimeoutSec 20; return } catch { $last = $_ }
+    }
+    throw $last
+}
+
 function Invoke-Uv {
     & $UvExe @args
     if ($LASTEXITCODE -ne 0) { throw "uv $($args[0]) $($args[1]): exit code $LASTEXITCODE" }
@@ -106,19 +128,19 @@ if ($Uninstall) {
 
 New-Item -ItemType Directory -Force -Path $Base | Out-Null
 
+if (-not $Bundle) {
 # 1. uv - our own copy, so nothing on this PC can break it (and PATH is not touched).
-# Its installer may call "exit", therefore it runs in a separate PowerShell.
+# GitHub first: astral.sh servers do not answer in some networks.
 $UvExe = Join-Path $UvDir "uv.exe"
 if (-not (Test-Path $UvExe)) {
-    Step "Installing uv (from astral.sh)..."
-    $ps = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-    # Single quotes only: Windows PowerShell drops double quotes in arguments
-    $get = '$env:PSModulePath = $PSHOME + ''\Modules;'' + $env:PSModulePath; $ErrorActionPreference = ''Stop''; ' +
-        '[Net.ServicePointManager]::SecurityProtocol = ''Tls12''; irm https://astral.sh/uv/install.ps1 | iex'
+    Step "Installing uv..."
+    $uvZip = "uv-x86_64-pc-windows-msvc.zip"
     try {
-        $env:UV_UNMANAGED_INSTALL = $UvDir
         Invoke-Retry "uv download" {
-            & $ps -NoProfile -ExecutionPolicy Bypass -Command $get
+            New-Item -ItemType Directory -Force -Path $UvDir | Out-Null
+            Get-File "https://github.com/astral-sh/uv/releases/latest/download/$uvZip" (Join-Path $UvDir $uvZip)
+            Expand-Archive -Path (Join-Path $UvDir $uvZip) -DestinationPath $UvDir -Force
+            Remove-Item (Join-Path $UvDir $uvZip) -Force
             if (-not (Test-Path $UvExe)) { throw "uv.exe was not installed" }
         }
     } catch {
@@ -127,8 +149,6 @@ if (-not (Test-Path $UvExe)) {
             Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
         if (-not $sys) { throw }
         $UvExe = $sys
-    } finally {
-        Remove-Item Env:UV_UNMANAGED_INSTALL -ErrorAction SilentlyContinue
     }
 }
 
@@ -147,7 +167,7 @@ if ($SourceDir) {
     try {
         $zip = Join-Path $tmp "src.zip"
         Invoke-Retry "App download" {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://codeload.github.com/$Repo/zip/refs/heads/$Ref" -OutFile $zip
+            Get-File "https://codeload.github.com/$Repo/zip/refs/heads/$Ref" $zip
         }
         Expand-Archive -Path $zip -DestinationPath $tmp -Force
         $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
@@ -159,6 +179,8 @@ if ($SourceDir) {
     }
 }
 
+}   # -not $Bundle
+
 # 3. Python - our own copy too.
 # The real folder is used, not the "cpython-3.12-..." junction made by uv:
 # Windows may refuse to follow junctions created without admin rights.
@@ -167,14 +189,37 @@ function Find-BasePython {
         Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
         ForEach-Object { Join-Path $_.FullName "python.exe" } | Where-Object { Test-Path $_ } | Select-Object -Last 1
 }
-$BasePy = Find-BasePython
-if ($BasePy) { & $BasePy -c "import venv, ssl"; if ($LASTEXITCODE -ne 0) { $BasePy = $null } }
-if (-not $BasePy) {
-    Step "Getting Python 3.12..."
-    Invoke-Retry "Python download" { Invoke-Uv python install 3.12 --install-dir $PyHome --reinstall --no-bin --no-registry }
-    $BasePy = Find-BasePython
-    if (-not $BasePy) { throw "Python 3.12 not found after install" }
+function Test-BasePython($exe) {
+    if (-not $exe -or -not (Test-Path $exe)) { return $false }
+    & $exe -c "import venv, ssl, pip" | Out-Null
+    return ($LASTEXITCODE -eq 0)
 }
+if ($Bundle) {
+    Step "Unpacking..."
+    $unpacked = Join-Path $Base "bundle.tmp"
+    if (Test-Path $unpacked) { Remove-Item $unpacked -Recurse -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem   # Expand-Archive takes minutes here
+    [IO.Compression.ZipFile]::ExtractToDirectory($Bundle, $unpacked)
+    $new = Get-ChildItem (Join-Path $unpacked "python") -Directory | Select-Object -First 1
+    $target = Join-Path $PyHome $new.Name
+    $BasePy = Join-Path $target "python.exe"
+    if (-not (Test-BasePython $BasePy)) {
+        Stop-App
+        New-Item -ItemType Directory -Force -Path $PyHome | Out-Null
+        if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+        Move-Item $new.FullName $target
+    }
+} else {
+    $BasePy = Find-BasePython
+    if (-not (Test-BasePython $BasePy)) {
+        Step "Getting Python 3.12..."
+        $env:UV_PYTHON_INSTALL_MIRROR = "https://github.com/astral-sh/python-build-standalone/releases/download"
+        try { Invoke-Retry "Python download" { Invoke-Uv python install 3.12 --install-dir $PyHome --reinstall --no-bin --no-registry } }
+        finally { Remove-Item Env:UV_PYTHON_INSTALL_MIRROR -ErrorAction SilentlyContinue }
+        $BasePy = Find-BasePython
+    }
+}
+if (-not (Test-BasePython $BasePy)) { throw "Python 3.12 does not start" }
 
 # 4. Environment: always built from scratch, so any broken state heals itself.
 # The previous one is kept until the new one is proven to work.
@@ -190,8 +235,13 @@ try {
     Step "Installing the app and everything it needs..."
     & $BasePy -m venv --without-pip $VenvDir
     if ($LASTEXITCODE -ne 0) { throw "python -m venv failed ($LASTEXITCODE)" }
-    Invoke-Retry "Package install" {
-        Invoke-Uv pip install --python $Py --refresh-package claude-data-backup --reinstall-package claude-data-backup $AppDir
+    if ($Bundle) {
+        & $BasePy -m pip --python $Py --disable-pip-version-check install --quiet --no-index --find-links (Join-Path $unpacked "wheels") claude-data-backup
+        if ($LASTEXITCODE -ne 0) { throw "Package install failed ($LASTEXITCODE)" }
+    } else {
+        Invoke-Retry "Package install" {
+            Invoke-Uv pip install --python $Py --refresh-package claude-data-backup --reinstall-package claude-data-backup $AppDir
+        }
     }
     Step "Checking that the app starts..."
     & $Py -c "import webview, win32crypt, claude_data_backup.app_web, claude_data_backup.cloud, claude_data_backup.scheduled_run"
@@ -207,6 +257,7 @@ try {
     throw $problem
 }
 Remove-Item $OldVenv -Recurse -Force -ErrorAction SilentlyContinue
+if ($Bundle) { Remove-Item $unpacked, $AppDir -Recurse -Force -ErrorAction SilentlyContinue }
 Remove-Item Env:UV_NATIVE_TLS -ErrorAction SilentlyContinue
 
 # 5. WebView2 draws the app window. Windows 11 has it, some Windows 10 PCs do not.
@@ -224,7 +275,7 @@ else {
     $wv = Join-Path ([IO.Path]::GetTempPath()) ("webview2-" + [guid]::NewGuid().ToString("N") + ".exe")
     try {
         Invoke-Retry "WebView2 download" {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $wv
+            Get-File "https://go.microsoft.com/fwlink/p/?LinkId=2124703" $wv
         }
         $sig = Get-AuthenticodeSignature $wv
         if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "WebView2 file is not signed by Microsoft" }
