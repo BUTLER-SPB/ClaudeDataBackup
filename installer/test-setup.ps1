@@ -44,7 +44,8 @@ Check (Test-Path $app) "app installed"
 foreach ($l in $links) { Check (Test-Path $l) "shortcut $l" }
 # Finish with the "open the app" box ticked
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
-Start-Sleep 25; Shot "4-app"
+for ($i = 0; $i -lt 30 -and -not (App-Processes).Count; $i++) { Start-Sleep 1 }
+Start-Sleep 8; Shot "4-app"
 $run = App-Processes
 Check ($run.Count -gt 0) "app is running after the wizard: $($run.ProcessName -join ', ')"
 Check $p.HasExited "wizard closed"
