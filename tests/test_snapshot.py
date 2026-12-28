@@ -13,7 +13,7 @@ SID = "11111111-1111-1111-1111-111111111111"
 
 def w(p: Path, text: str, mtime: int | None = None) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    p.write_text(text, encoding="utf-8", newline="\n")
     if mtime:
         os.utime(p, (mtime, mtime))
     return p
@@ -115,7 +115,7 @@ def test_second_run_copies_nothing_and_keeps_deleted(old, tmp_path):
 def test_shorter_source_keeps_previous(old, tmp_path):
     s = snap(old, tmp_path)
     src = next((old.code / "projects").glob(f"*/{SID}.jsonl"))
-    src.write_text("{}\n", encoding="utf-8")
+    src.write_text("{}\n", encoding="utf-8", newline="\n")
     snapshot.create(tmp_path / "bk", machine="pc", **old.dirs)
     assert "привет" in next(s.glob(f"code/projects/*/{SID}.jsonl.prev")).read_text(encoding="utf-8")
 
@@ -137,7 +137,7 @@ def test_restore_on_other_computer_and_account(old, tmp_path):
     proj = str(new.home / "work")
     f = new.code / "projects" / snapshot.encode_project(proj)
     rows = [json.loads(x) for x in (f / f"{SID}.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [x["cwd"] for x in rows] == [proj, proj + "/sub"]
+    assert [x["cwd"] for x in rows] == [proj, str(new.home / "work" / "sub")]
     assert str(old.home / "work") in rows[1]["message"]          # текст переписки не тронут
     assert int((f / f"{SID}.jsonl").stat().st_mtime) == 1_700_000_000
     assert (f / SID / "subagents" / "agent-a.jsonl").is_file()
@@ -159,7 +159,7 @@ def test_restore_never_overwrites_newer(old, tmp_path):
     s = snap(old, tmp_path)
     src = next((old.code / "projects").glob(f"*/{SID}.jsonl"))
     longer = src.read_text(encoding="utf-8") + line("x", "новее")
-    src.write_text(longer, encoding="utf-8")
+    src.write_text(longer, encoding="utf-8", newline="\n")
     w(old.code / "skills/s/SKILL.md", "мой новый")
     w(old.code / "settings.json", json.dumps({"theme": "light"}))
     r = snapshot.restore(s, apply=True, home=old.home, **old.dirs)
@@ -173,7 +173,7 @@ def test_truncated_session_is_completed_with_copy(old, tmp_path):
     s = snap(old, tmp_path)
     src = next((old.code / "projects").glob(f"*/{SID}.jsonl"))
     full = src.read_text(encoding="utf-8")
-    src.write_text(full.splitlines(True)[0], encoding="utf-8")
+    src.write_text(full.splitlines(True)[0], encoding="utf-8", newline="\n")
     r = snapshot.restore(s, apply=True, home=old.home, **old.dirs)
     assert r.updated_sessions == 1 and src.read_text(encoding="utf-8") == full
     assert any(p.name == src.name for p in Path(r.saved_to).rglob("*.jsonl"))
@@ -182,10 +182,10 @@ def test_truncated_session_is_completed_with_copy(old, tmp_path):
 def test_damaged_file_and_bad_manifest_path_are_skipped(old, tmp_path):
     s = snap(old, tmp_path)
     f = next(s.glob("code/skills/s/SKILL.md"))
-    f.write_text("СКИЛЛ", encoding="utf-8")
+    f.write_text("СКИЛЛ", encoding="utf-8", newline="\n")
     m = json.loads((s / "manifest.json").read_text(encoding="utf-8"))
     m["files"]["code/../../evil"] = {"s": 1, "m": 1, "h": ""}
-    (s / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    (s / "manifest.json").write_text(json.dumps(m), encoding="utf-8", newline="\n")
     new = PC(tmp_path / "new")
     r = snapshot.restore(s, apply=True, home=new.home, **new.dirs)
     assert set(r.damaged) == {"code/skills/s/SKILL.md", "code/../../evil"}
@@ -241,6 +241,7 @@ def test_windows_snapshot_to_linux(tmp_path):
     r = snapshot.restore(s, home=new.home, **new.dirs)
     assert r.missing == [{"path": "D:\\WORKS\\Проект", "now": "D:\\WORKS\\Проект", "sessions": 1}]
     r = snapshot.restore(s, apply=True, mapping=[("D:\\WORKS", "/srv/git")], home=new.home, **new.dirs)
+    assert not r.error and not r.damaged and not r.failed
     got = list((new.code / "projects").glob("*/*.jsonl"))
     assert [g.parent.name for g in got] == [snapshot.encode_project("/srv/git/Проект")]
     assert json.loads(got[0].read_text(encoding="utf-8"))["cwd"] == "/srv/git/Проект"

@@ -68,6 +68,8 @@ def display_env() -> dict[str, str]:
     рабочего стола этого пользователя. Пусто — экрана нет (сервер без RDP)."""
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         return {k: os.environ[k] for k in _DISPLAY_VARS if os.environ.get(k)}
+    if not hasattr(os, "getuid"):  # Windows
+        return {}
     uid = os.getuid()
     try:
         pids = [p for p in os.listdir("/proc") if p.isdigit()]

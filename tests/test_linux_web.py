@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 
 import pytest
@@ -51,7 +52,7 @@ def test_linux_stored_key_0600(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "CONFIG_DIR", tmp_path)
     assert cookies.store_session_key(SK)
     p = tmp_path / "session.key"
-    assert p.stat().st_mode & 0o777 == 0o600
+    assert os.name == "nt" or p.stat().st_mode & 0o777 == 0o600
     assert cookies.load_stored_session_key() == SK
 
 
@@ -116,7 +117,8 @@ def test_token_required_then_cookie(web):
 
 def test_token_file_private(web):
     p = cfg.CONFIG_DIR / "web_token"
-    assert p.stat().st_mode & 0o777 == 0o600 and app_server.load_token() == web["token"]
+    assert os.name == "nt" or p.stat().st_mode & 0o777 == 0o600
+    assert app_server.load_token() == web["token"]
 
 
 def test_unknown_method_rejected(web):

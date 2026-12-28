@@ -1,0 +1,70 @@
+name: Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -q -e ".[dev]"
+      - run: python -m pytest -q
+
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      REF_NAME: ${{ github.head_ref || github.ref_name }}
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build setup
+        run: |
+          $v = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$v" installer\ClaudeBackup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install, update over the running app, uninstall
+        run: .\installer\test-setup.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ClaudeBackup-Setup
+          path: |
+            dist/ClaudeBackup-Setup.exe
+            shots/
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [tests, setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-Setup
+      - run: >-
+          gh release create "$TAG" dist/ClaudeBackup-Setup.exe --verify-tag --title "Бэкап Claude $TAG" --notes "Windows: скачайте ClaudeBackup-Setup.exe и запустите. Что нового — в CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
