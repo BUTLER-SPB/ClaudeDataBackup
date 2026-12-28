@@ -92,12 +92,18 @@ def ensure_rclone(logger: Log = lambda _m: None) -> Path:
     name = f"rclone-{RCLONE_VERSION}-{key}"
     logger("[Яндекс.Диск] Скачиваю rclone (один раз, около 30 МБ)…")
     import requests
-    try:
-        r = requests.get(f"https://downloads.rclone.org/{RCLONE_VERSION}/{name}.zip", timeout=(15, 120))
-        r.raise_for_status()
-        data = r.content
-    except requests.RequestException as e:
-        raise CloudError(f"Не удалось скачать rclone: {type(e).__name__}", "network") from e
+    # Второй адрес — для сетей, где первый не отвечает; сумма у файла одна и та же
+    data, err = None, None
+    for base in ("https://downloads.rclone.org", "https://github.com/rclone/rclone/releases/download"):
+        try:
+            r = requests.get(f"{base}/{RCLONE_VERSION}/{name}.zip", timeout=(15, 30))
+            r.raise_for_status()
+            data = r.content
+            break
+        except requests.RequestException as e:
+            err = e
+    if data is None:
+        raise CloudError(f"Не удалось скачать rclone: {type(err).__name__}", "network") from err
     if hashlib.sha256(data).hexdigest() != RCLONE_SHA256[key]:
         raise CloudError("Скачанный rclone не прошёл проверку контрольной суммы", "tool")
     member = f"{name}/rclone{'.exe' if sys.platform == 'win32' else ''}"
