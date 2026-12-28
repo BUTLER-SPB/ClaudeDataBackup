@@ -51,6 +51,8 @@ def make_record(stats: dict | None, exit_code: int, started: datetime,
     if s:
         rec["snapshot"] = {k: s[k] for k in ("status", "sessions", "bytes", "copied", "failed", "reason")
                            if k in s}
+    if stats.get("cloud"):
+        rec["cloud"] = stats["cloud"]
     if error:
         rec["error"] = error[-2000:]
     return rec

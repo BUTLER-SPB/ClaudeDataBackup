@@ -201,6 +201,10 @@ class ChromeWindow:
         raise ChromeError("окно Chrome не открылось")
 
     # ── методы окна (как у pywebview) ───────────────────────
+    @property
+    def closed(self) -> bool:
+        return self._closed or self._proc.poll() is not None
+
     def evaluate_js(self, script: str):
         r = self.call("Runtime.evaluate", {"expression": script, "returnByValue": True})
         if r.get("exceptionDetails"):

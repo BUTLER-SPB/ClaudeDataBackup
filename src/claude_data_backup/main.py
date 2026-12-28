@@ -28,6 +28,7 @@ from . import config as cfg
 from . import manifest as mf
 from . import history
 from . import snapshot
+from . import cloud
 from .i18n import t as _, init_language, save_language_preference
 from .log import setup_logging, get_logger
 from .html_viewer import generate_html as generate_html_viewer
@@ -703,6 +704,8 @@ def _run_incremental(backup_dir: Path, modes: str,
     })
 
     _build_viewer(backup_dir, stats, logger, file_map)
+    if cloud.connected():
+        stats["cloud"] = cloud.upload(backup_dir, logger)
     logger(_("main.complete_incremental", dir=str(backup_dir)))
     history.append(backup_dir, history.make_record(
         stats, _determine_exit_code(stats, modes), started))
@@ -1133,11 +1136,12 @@ def _build_viewer(out_dir: Path, stats: dict, logger: Callable[[str], None],
 
 
 def _determine_exit_code(stats: dict, modes: str) -> int:
-    """index.html или копия для восстановления не готовы — данные сохранены, но итог не «успешно»."""
+    """index.html, копия для восстановления или копия на Диске не готовы — данные сохранены, но итог не «успешно»."""
     code = _determine_exit_code_modes(stats, modes)
     if code == EXIT_SUCCESS and (
             (stats.get("viewer") or {}).get("status") == "error"
-            or (stats.get("snapshot") or {}).get("status") in ("error", "partial")):
+            or (stats.get("snapshot") or {}).get("status") in ("error", "partial")
+            or (stats.get("cloud") or {}).get("status") == "error"):
         return EXIT_PARTIAL
     return code
 

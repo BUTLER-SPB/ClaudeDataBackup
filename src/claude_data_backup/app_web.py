@@ -23,6 +23,7 @@ from . import __version__
 from . import config as cfg
 from . import history
 from . import manifest as mf
+from . import cloud
 from . import snapshot
 from . import task_backend
 from .log import get_logger, log_path, setup_logging
@@ -96,6 +97,7 @@ class Api:
     def __init__(self) -> None:
         self._window = None
         self._busy = threading.Lock()
+        self._login: cloud.Login | None = None
 
     # ── события в JS ────────────────────────────────────────
     def _emit(self, kind: str, **data) -> None:
@@ -133,6 +135,7 @@ class Api:
             "schedule_supported": task_backend.get() is not None,
             "browser_window": self.browser_possible,
             "snapshots": snapshot.find_snapshots(bdir),
+            "cloud": cloud.state(),
         }
 
     def get_task(self) -> dict:
@@ -365,6 +368,88 @@ class Api:
             finally:
                 self._busy.release()
             self._emit("restored", report=rep)
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True}
+
+    # ── Яндекс.Диск ─────────────────────────────────────────
+    def cloud_connect(self, password: str | None = None) -> dict:
+        """Начать вход: вернуть ссылку. Итог придёт событием cloud_connected."""
+        self.cloud_cancel()
+        try:
+            login = cloud.Login()
+            self._login = login
+            url = login.wait_url()
+        except cloud.CloudError as e:
+            return {"error": str(e)}
+        except Exception as e:
+            log.error("cloud connect failed", exc_info=True)
+            return {"error": f"Не удалось начать вход: {type(e).__name__}"}
+
+        def work() -> None:
+            res: dict = {"ok": True}
+            try:
+                cloud.finish_connect(login.wait_token(), password or None)
+            except cloud.CloudError as e:
+                res = {"ok": False, "error": str(e), "kind": e.kind}
+            except Exception as e:
+                log.error("cloud connect failed: %s", type(e).__name__)
+                res = {"ok": False, "error": f"Не удалось подключить: {type(e).__name__}"}
+            if self._login is not login:
+                return                     # вход отменён или начат заново
+            self._login = None
+            self._emit("cloud_connected", **res)
+        threading.Thread(target=work, daemon=True).start()
+        return {"url": url}
+
+    def cloud_open_login(self, _url: str | None = None) -> dict:
+        """Открыть страницу входа в браузере (в веб-версии её открывает сама страница)."""
+        if self._login and self._login.url:
+            import webbrowser
+            webbrowser.open(self._login.url)
+        return {}
+
+    def cloud_cancel(self) -> dict:
+        login, self._login = self._login, None
+        if login:
+            login.cancel()
+        return {}
+
+    def cloud_disconnect(self) -> dict:
+        cloud.disconnect()
+        return {"ok": True}
+
+    def cloud_upload(self) -> dict:
+        def job() -> dict:
+            return cloud.upload(cfg.get_backup_dir(), lambda m: self._emit("log", line=m))
+        return self._cloud_job(job, "cloud_uploaded")
+
+    def cloud_list(self) -> dict:
+        try:
+            return {"machines": cloud.list_machines(), "this": snapshot.machine_id()}
+        except cloud.CloudError as e:
+            return {"error": str(e)}
+
+    def cloud_download(self, machine: str) -> dict:
+        def job() -> dict:
+            d = cloud.download(str(machine), lambda m: self._emit("log", line=m))
+            return {"status": "ok", **self.restore_list(str(d))}
+        return self._cloud_job(job, "cloud_downloaded")
+
+    def _cloud_job(self, job, event: str) -> dict:
+        if not self._busy.acquire(blocking=False):
+            return {"started": False, "error": "Подождите, идёт другая операция"}
+
+        def work() -> None:
+            try:
+                res = job()
+            except cloud.CloudError as e:
+                res = {"status": "error", "reason": str(e)}
+            except Exception as e:
+                log.error("%s failed", event, exc_info=True)
+                res = {"status": "error", "reason": f"{type(e).__name__}: {e}"[:300]}
+            finally:
+                self._busy.release()
+            self._emit(event, result=res)
         threading.Thread(target=work, daemon=True).start()
         return {"started": True}
 
