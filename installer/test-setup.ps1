@@ -1,9 +1,17 @@
 # CI: drives dist\ClaudeBackup-Setup.exe on a clean Windows. ASCII-only.
 # Do not run on your own PC: it installs and then removes the app.
+param([switch]$Upgrade)   # start from version 0.9.0 instead of a clean PC
+
 $ErrorActionPreference = "Stop"
 if (-not $env:GITHUB_ACTIONS) { throw "CI only" }
-# Install the code under test, not main
-if ($env:IS_TAG -ne "true") { $env:CDB_REF = $env:REF_NAME }
+# Install the code under test, not main. Also set for the user: "runas" starts with that environment.
+if ($env:IS_TAG -ne "true") {
+    $env:CDB_REF = $env:REF_NAME
+    [Environment]::SetEnvironmentVariable("CDB_REF", $env:REF_NAME, "User")
+}
+# People run setup without admin rights, but the CI user is an admin, and Windows treats
+# the two differently (folder junctions). This starts a program with plain user rights.
+function Start-Plain([string]$cmd) { Start-Process runas -ArgumentList "/machine:amd64", "/trustlevel:0x20000", ('"' + $cmd.Replace('"', '\"') + '"') -Wait -NoNewWindow }
 
 $setup = Resolve-Path dist\ClaudeBackup-Setup.exe
 $venv  = "$env:LOCALAPPDATA\ClaudeDataBackup\venv"
@@ -30,9 +38,23 @@ function Run-Setup($log) {
 }
 function App-Processes { @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$venv\") }) }
 
-# 1. The wizard as a person sees it: click through with the keyboard
-$p = Start-Process $setup -ArgumentList "/LOG=$PWD\shots\wizard.log" -PassThru
+# 0. What people have now: the environment made by the 0.9.0 installer, without admin rights
+if ($Upgrade) {
+    $old = "$env:RUNNER_TEMP\old"; New-Item -ItemType Directory -Force $old | Out-Null
+    Invoke-WebRequest https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/12a88d02a9c4bb8f9f660c916ff0d9ae88e7e76f/scripts/install.ps1 -OutFile "$old\install.ps1"
+    "@echo off`r`nset PSModulePath=`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"$old\install.ps1`" -Ref main -NoLaunch > `"$old\log.txt`" 2>&1`r`necho done > `"$old\done.txt`"" | Set-Content "$old\run.cmd" -Encoding ascii
+    Start-Plain "cmd /c $old\run.cmd"
+    for ($i = 0; $i -lt 90 -and -not (Test-Path "$old\done.txt"); $i++) { Start-Sleep 2 }
+    if (-not (Test-Path $app)) { Get-Content "$old\log.txt" -Tail 30 }
+    Check (Test-Path $app) "old installer made its environment"
+    $j = Get-Item "$env:APPDATA\uv\python\cpython-3.12-windows-x86_64-none"
+    Check ($j.LinkType -eq "Junction") "old environment goes through a junction"
+}
+
+# 1. The wizard as a person sees it: no admin rights, click through with the keyboard
+Start-Plain "$setup /LOG=$PWD\shots\wizard.log"
 Start-Sleep 6; Shot "1-welcome"
+Check (Select-String -Path shots\wizard.log -Pattern "User privileges: None" -Quiet) "setup runs without admin rights"
 $sh = New-Object -ComObject WScript.Shell
 $title = (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle } | Select-Object -First 1)
 Check $title "wizard window is visible"
@@ -43,13 +65,17 @@ Start-Sleep 3; Shot "3-finish"
 Check (Test-Path $unkey) "listed in Windows Apps"
 Check (Test-Path $app) "app installed"
 foreach ($l in $links) { Check (Test-Path $l) "shortcut $l" }
+$base = "$env:LOCALAPPDATA\ClaudeDataBackup"
+$pyhome = (Select-String -Path "$venv\pyvenv.cfg" -Pattern "^home = (.+)$").Matches[0].Groups[1].Value
+Check ($pyhome.StartsWith("$base\python\cpython-3.12.")) "own Python, no junction: $pyhome"
+if ($env:IS_TAG -ne "true") { Check (Select-String -Path shots\wizard.log -SimpleMatch "($env:REF_NAME)" -Quiet) "installed the code under test" }
 # Finish with the "open the app" box ticked
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
 for ($i = 0; $i -lt 30 -and -not (App-Processes).Count; $i++) { Start-Sleep 1 }
 Start-Sleep 8; Shot "4-app"
 $run = App-Processes
 Check ($run.Count -gt 0) "app is running after the wizard: $($run.ProcessName -join ', ')"
-Check $p.HasExited "wizard closed"
+Check (-not (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" })) "wizard closed"
 
 # 2. Update while the app is open
 Run-Setup "update.log"
@@ -63,6 +89,21 @@ $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/LO
 Check ($p.ExitCode -ne 0) "download failure is reported (exit $($p.ExitCode))"
 Check (Test-Path $app) "failed update keeps the installed app"
 $env:CDB_REF = $ref
+
+# 3b. A package that cannot be installed: the previous version comes back and works
+$bad = "$env:RUNNER_TEMP\bad"; New-Item -ItemType Directory -Force $bad | Out-Null
+Copy-Item pyproject.toml, README.md, src $bad -Recurse -Force
+(Get-Content "$bad\pyproject.toml" -Raw).Replace('"requests>=2.31"', '"requests>=999"') | Set-Content "$bad\pyproject.toml"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1 -SourceDir $bad -NoLaunch
+Check ($LASTEXITCODE -ne 0) "bad package is reported"
+& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
+Check ($LASTEXITCODE -eq 0) "previous version was put back and works"
+
+# 3c. A broken environment heals
+Remove-Item "$venv\Scripts\python.exe", (Get-ChildItem "$base\python" -Recurse -Filter python312.dll | Select-Object -First 1).FullName -Force
+Run-Setup "repair.log"
+& "$venv\Scripts\python.exe" -c "import claude_data_backup.app_web"
+Check ($LASTEXITCODE -eq 0) "broken environment was repaired"
 
 # 4. Uninstall keeps settings
 $cfg = "$env:USERPROFILE\.claude-data-backup"

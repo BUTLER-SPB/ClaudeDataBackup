@@ -33,6 +33,9 @@ OutputDir=..\dist
 OutputBaseFilename=ClaudeBackup-Setup
 SetupLogging=yes
 CloseApplications=no
+; Защита Setup от чужих ссылок на папки передаётся и дочерним программам, а uv без прав
+; администратора связывает версии Python именно ими. Прав у установщика нет — защищать нечего
+RedirectionGuard=no
 
 [Languages]
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -59,6 +62,7 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 [Code]
 var
   Page: TOutputMarqueeProgressWizardPage;
+  Reason: String;
 
 procedure InitializeWizard;
 begin
@@ -78,10 +82,16 @@ begin
     Page.SetText('Готовлю компоненты…', '')
   else if (Pos('Downloading BUTLER', S) > 0) or (Pos('Copying source', S) > 0) then
     Page.SetText('Скачиваю программу…', '')
-  else if (Pos('Creating Python', S) > 0) or (Pos('Rebuilding the Python', S) > 0) then
-    Page.SetText('Ставлю Python только для этой программы…', '')
+  else if Pos('Getting Python', S) > 0 then
+    Page.SetText('Скачиваю Python только для этой программы…', '')
   else if Pos('Installing the app', S) > 0 then
-    Page.SetText('Устанавливаю программу…', '');
+    Page.SetText('Устанавливаю программу и всё, что ей нужно…', '')
+  else if Pos('Installing WebView2', S) > 0 then
+    Page.SetText('Ставлю компонент Microsoft WebView2…', '')
+  else if Pos('trying again', S) > 0 then
+    Page.SetText('Связь прервалась, пробую ещё раз…', '');
+  if (Pos('error:', S) = 1) or ((Pos(' failed: ', S) > 0) and (Pos('+', S) = 0)) then
+    Reason := S;
   Page.Animate;
 end;
 
@@ -93,6 +103,7 @@ var
 begin
   Result := '';
   Code := -1;
+  Reason := '';
   ExtractTemporaryFile('install.ps1');
   Page.SetText('Начинаю…', '');
   Page.Show;
@@ -109,6 +120,12 @@ begin
     Page.Hide;
   end;
   if (not Ok) or (Code <> 0) then
-    Result := 'Установить не получилось. Проверьте интернет и запустите установщик ещё раз.' + #13#10#13#10 +
+  begin
+    Result := 'Установить не получилось. Прежняя версия, если она была, не тронута.' + #13#10 +
+      'Проверьте интернет и запустите установщик ещё раз.' + #13#10#13#10;
+    if Reason <> '' then
+      Result := Result + 'Причина: ' + Reason + #13#10#13#10;
+    Result := Result +
       'Если не поможет, пришлите тому, кто дал вам программу, этот файл:' + #13#10 + ExpandConstant('{log}');
+  end;
 end;

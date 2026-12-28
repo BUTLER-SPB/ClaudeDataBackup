@@ -25,13 +25,9 @@ jobs:
       - run: pip install -q -e ".[dev]"
       - run: python -m pytest -q
 
-  setup:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      PYTHONUTF8: "1"
-      REF_NAME: ${{ github.head_ref || github.ref_name }}
-      IS_TAG: ${{ github.ref_type == 'tag' }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Build setup
@@ -41,15 +37,38 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "/DAppVersion=$v" installer\ClaudeBackup.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Install, update over the running app, uninstall
-        run: .\installer\test-setup.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ClaudeBackup-Setup
+          path: dist/ClaudeBackup-Setup.exe
+
+  setup:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: clean-win10, os: windows-2022, args: "" }
+          - { name: upgrade-win11, os: windows-2025, args: "-Upgrade" }
+    name: setup (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      REF_NAME: ${{ github.head_ref || github.ref_name }}
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ClaudeBackup-Setup
+          path: dist
+      - name: Install, update, break, repair, uninstall
+        run: .\installer\test-setup.ps1 ${{ matrix.args }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ClaudeBackup-Setup
-          path: |
-            dist/ClaudeBackup-Setup.exe
-            shots/
+          name: shots-${{ matrix.name }}
+          path: shots/
           if-no-files-found: ignore
 
   release:
@@ -63,7 +82,7 @@ jobs:
         with:
           name: ClaudeBackup-Setup
       - run: >-
-          gh release create "$TAG" dist/ClaudeBackup-Setup.exe --verify-tag --title "Бэкап Claude $TAG" --notes "Windows: скачайте ClaudeBackup-Setup.exe и запустите. Что нового — в CHANGELOG.md."
+          gh release create "$TAG" ClaudeBackup-Setup.exe --verify-tag --title "Бэкап Claude $TAG" --notes "Windows: скачайте ClaudeBackup-Setup.exe и запустите. Что нового — в CHANGELOG.md."
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
