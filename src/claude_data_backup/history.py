@@ -47,6 +47,10 @@ def make_record(stats: dict | None, exit_code: int, started: datetime,
     v = stats.get("viewer") or {}
     if v.get("status") == "error":
         rec["viewer"] = {"status": "error", "reason": v.get("reason", "")}
+    s = stats.get("snapshot") or {}
+    if s:
+        rec["snapshot"] = {k: s[k] for k in ("status", "sessions", "bytes", "copied", "failed", "reason")
+                           if k in s}
     if error:
         rec["error"] = error[-2000:]
     return rec

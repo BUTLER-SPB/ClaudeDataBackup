@@ -44,7 +44,8 @@ LOG_TAIL_BYTES = 400_000
 
 # Методы Api, доступные странице (остальное — внутреннее)
 PUBLIC = {"get_state", "get_task", "prepare", "read_key", "backup", "choose_dir",
-          "open_dir", "open_viewer", "open_log", "set_schedule", "ensure_default_schedule"}
+          "open_dir", "open_viewer", "open_log", "set_schedule", "ensure_default_schedule",
+          "restore_list", "restore_plan", "restore_apply"}
 
 # Прослойка: тот же window.pywebview.api, но через fetch; события — long-poll.
 # Окна выбора папки и «открыть в проводнике» на сервере нет — вместо них
@@ -57,6 +58,8 @@ const web={
   choose_dir: async()=>{ const r=await call('choose_dir',[]); if(!r.ask_path) return r;
     const p=prompt('Папка для бэкапов на этом компьютере (полный путь):', r.current||'');
     if(!p) return {changed:false}; return call('choose_dir',[p]); },
+  restore_pick: async()=>{ const p=prompt('Папка бэкапа на этом компьютере (полный путь):','');
+    return p ? call('restore_list',[p]) : {}; },
   open_viewer: async()=>{ const r=await call('open_viewer',[]); if(r.ok) window.open(r.url,'_blank'); return r; },
   open_log: async()=>{ window.open('/log','_blank'); return {}; },
   open_dir: async()=>{ const r=await call('open_dir',[]); if(r.path) prompt('Папка бэкапов на этом компьютере:', r.path); return r; },

@@ -259,6 +259,7 @@ def _parse_jsonl_to_session(path: Path, project: str) -> dict | None:
     """解析 .jsonl 文件为统一的 session 格式。"""
     events: list[dict] = []
     session_id = model = ""
+    own = path.stem.rsplit("__", 1)[-1]        # начало id в имени файла копии
     first_ts = last_ts = ""
     try:
         with open(path, encoding="utf-8") as fp:
@@ -271,7 +272,10 @@ def _parse_jsonl_to_session(path: Path, project: str) -> dict | None:
                 except ValueError:
                     continue
                 events.append(d)
-                session_id = session_id or d.get("sessionId", "")
+                sid = d.get("sessionId") or ""
+                # У продолженной сессии первые строки — родителя; своя — та, что в имени файла
+                if sid and (not session_id or (own and sid.startswith(own) and not session_id.startswith(own))):
+                    session_id = sid
                 ts = d.get("timestamp", "")
                 if ts:
                     if not first_ts:

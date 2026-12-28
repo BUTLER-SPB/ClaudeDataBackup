@@ -23,6 +23,7 @@ from . import __version__
 from . import config as cfg
 from . import history
 from . import manifest as mf
+from . import snapshot
 from . import task_backend
 from .log import get_logger, log_path, setup_logging
 
@@ -131,6 +132,7 @@ class Api:
             "busy": self._busy.locked(),
             "schedule_supported": task_backend.get() is not None,
             "browser_window": self.browser_possible,
+            "snapshots": snapshot.find_snapshots(bdir),
         }
 
     def get_task(self) -> dict:
@@ -322,8 +324,52 @@ class Api:
             self._busy.release()
         self._emit("done", exit_code=(rec or {}).get("exit_code", code), record=rec)
 
+    # ── восстановление ──────────────────────────────────────
+    def restore_list(self, folder: str | None = None) -> dict:
+        """Снимки в папке бэкапа (или в другой — например, с прежнего компьютера)."""
+        d = Path(folder.strip()).expanduser() if folder else cfg.get_backup_dir()
+        return {"folder": str(d), "snapshots": snapshot.find_snapshots(d)}
+
+    def restore_pick(self) -> dict:
+        p = self._pick_folder()
+        return self.restore_list(str(p)) if p else {}
+
+    @staticmethod
+    def _pairs(mapping) -> list[tuple[str, str]]:
+        return [(str(a), str(b).strip()) for a, b in (mapping or []) if a and str(b or "").strip()]
+
+    def restore_plan(self, path: str, mapping=None) -> dict:
+        """Что будет сделано. Ничего не меняет."""
+        if not self._busy.acquire(blocking=False):
+            return {"error": "Подождите, идёт другая операция"}
+        try:
+            return snapshot.restore(Path(path), mapping=self._pairs(mapping)).to_dict()
+        except Exception as e:
+            log.error("restore plan failed", exc_info=True)
+            return {"error": f"Не удалось прочитать снимок: {e}"}
+        finally:
+            self._busy.release()
+
+    def restore_apply(self, path: str, mapping=None, code_only: bool = False) -> dict:
+        if not self._busy.acquire(blocking=False):
+            return {"started": False, "error": "Подождите, идёт другая операция"}
+
+        def work() -> None:
+            try:
+                rep = snapshot.restore(
+                    Path(path), apply=True, mapping=self._pairs(mapping), code_only=bool(code_only),
+                    logger=lambda m: self._emit("log", line=m)).to_dict()
+            except Exception as e:
+                log.error("restore failed", exc_info=True)
+                rep = {"error": f"Восстановление прервано: {e}"}
+            finally:
+                self._busy.release()
+            self._emit("restored", report=rep)
+        threading.Thread(target=work, daemon=True).start()
+        return {"started": True}
+
     # ── папка ───────────────────────────────────────────────
-    def choose_dir(self) -> dict:
+    def _pick_folder(self) -> Path | None:
         import webview
         cur = cfg.get_backup_dir()
         kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) \
@@ -331,8 +377,14 @@ class Api:
         picked = self._window.create_file_dialog(
             kind, directory=str(cur if cur.exists() else Path.home()))
         if not picked:
+            return None
+        return Path(picked[0] if isinstance(picked, (list, tuple)) else picked)
+
+    def choose_dir(self) -> dict:
+        cur = cfg.get_backup_dir()
+        p = self._pick_folder()
+        if not p:
             return {"changed": False}
-        p = Path(picked[0] if isinstance(picked, (list, tuple)) else picked)
         try:
             p.mkdir(parents=True, exist_ok=True)
             probe = p / ".write-test"

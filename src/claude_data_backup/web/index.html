@@ -140,6 +140,13 @@ input[type=time]{height:34px;border:1px solid var(--line);border-radius:10px;bac
   padding:0 10px;font:inherit}
 .sched-note{color:var(--muted);font-size:12.5px;margin-top:8px}
 
+.rest-note{flex:1;min-width:0;color:var(--muted);font-size:12.5px}
+.modal{max-height:calc(100vh - 40px);overflow:auto}
+.modal label.f{display:block;color:var(--muted);font-size:12.5px;margin:0 0 10px;word-break:break-all}
+.modal input[type=text],.modal select{width:100%;height:34px;margin-top:4px;border:1px solid var(--line);border-radius:10px;
+  background:var(--surface-2);color:var(--text);padding:0 10px;font:inherit}
+.modal .note{background:var(--warn-soft);border-radius:10px;padding:10px 12px;color:var(--text);font-size:13px}
+
 /* history */
 .hist{margin-top:14px}
 .hist-head{display:flex;justify-content:space-between;align-items:baseline}
@@ -263,6 +270,10 @@ header h1{white-space:nowrap}
         </div>
         <div class="sched-note" id="schedNote">Проверяю…</div>
       </div>
+      <div class="set">
+        <div class="set-label">Восстановление</div>
+        <div class="path"><span class="rest-note" id="restNote">—</span><button class="btn small" id="btnRestore">Восстановить…</button></div>
+      </div>
     </section>
   </div>
 
@@ -303,12 +314,15 @@ function ago(s){ const d=parseT(s); if(!d) return ''; const m=Math.round((Date.n
 function dur(s){ s=Math.round(s||0); return s<60?`${s} с`:`${Math.floor(s/60)} мин ${s%60} с`; }
 function plural(n,a,b,c){ n=Math.abs(n)%100; const n1=n%10; if(n>10&&n<20) return c; if(n1>1&&n1<5) return b; if(n1===1) return a; return c; }
 
+const size = b => b>=2**30 ? (b/2**30).toFixed(1).replace('.',',')+' ГБ' : Math.max(1,Math.round((b||0)/2**20))+' МБ';
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+
 /* ── UI helpers ────────────────────────────────── */
 function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3500); }
-function ask(title, html, yes='Продолжить', no='Позже'){ return new Promise(res=>{ $('mTitle').textContent=title; $('mBody').innerHTML=html; $('mYes').textContent=yes; $('mNo').textContent=no;
-  $('scrim').classList.add('show'); const done=v=>{ $('scrim').classList.remove('show'); res(v); }; $('mYes').onclick=()=>done(true); $('mNo').onclick=()=>done(false); }); }
+function ask(title, html, yes='Продолжить', no='Позже', init){ return new Promise(res=>{ $('mTitle').textContent=title; $('mBody').innerHTML=html; $('mYes').textContent=yes; $('mNo').textContent=no;
+  $('scrim').classList.add('show'); const done=v=>{ $('scrim').classList.remove('show'); res(v); }; $('mYes').onclick=()=>done(true); $('mNo').onclick=()=>done(false); if(init) init(); }); }
 function chip(id, cls, text){ const c=$(id); c.className='chip '+cls; c.textContent=text; }
-function setBusy(on, label){ busy=on; ['btnBackup','btnKey','btnPrep','btnDir'].forEach(i=>$(i).disabled=on);
+function setBusy(on, label){ busy=on; ['btnBackup','btnKey','btnPrep','btnDir','btnRestore'].forEach(i=>$(i).disabled=on);
   $('btnBackup').querySelector('span').textContent = on ? (label||'Подождите…') : 'Сделать бэкап'; }
 function hero(state, title, sub){ const h=$('hero'); h.className='card hero s-'+state+(state==='run'?' running':''); $('statusIc').innerHTML=IC[state]||IC.idle; $('heroTitle').textContent=title; $('heroSub').textContent=sub||''; }
 function logLine(l){ const p=$('log'); p.textContent += l+'\n'; p.scrollTop=p.scrollHeight; $('cur').textContent=l; }
@@ -409,6 +423,9 @@ function renderStats(){
   $('stConv').innerHTML = S.summary.conversations;
   $('stSess').innerHTML = S.summary.sessions;
   $('btnViewer').disabled = !S.has_viewer;
+  const sn=(S.snapshots||[]).find(x=>x.this);
+  $('restNote').textContent = sn ? `Снимок ${when(sn.updated)}: ${sn.sessions} ${plural(sn.sessions,'сессия','сессии','сессий')} Claude Code, ${size(sn.bytes)}`
+    : 'Снимок появится после бэкапа. Можно восстановить и с другого компьютера.';
 }
 
 function renderTask(){
@@ -434,6 +451,7 @@ function renderHistory(){
     if(a.status==='ok') tags.push(`claude.ai +${a.new||0}${a.updated?` · обновлено ${a.updated}`:''}`);
     else if(A_KIND[a.kind]) tags.push(`claude.ai: ${A_KIND[a.kind]}`);
     if(c.status==='ok') tags.push(`Claude Code +${c.new||0}`);
+    const sn=r.snapshot||{}; if(sn.status && sn.status!=='ok') tags.push('снимок: '+(sn.status==='partial'?'не всё':'ошибка'));
     if(r.error) tags.push('см. журнал');
     return `<div class="item"><span class="dot ${cls}"></span><div class="item-main"><div class="item-title">${dayLabel(d)}, ${hm(d)} · ${res}</div>
       <div class="item-meta">${TRIG[r.trigger]||r.trigger} · ${dur(r.duration_s)}</div></div>
@@ -474,7 +492,66 @@ async function doBackup(){
   $('log').textContent=''; setBusy(true,'Идёт бэкап…'); hero('run','Идёт бэкап','Можно свернуть окно — бэкап продолжится');
 }
 
+/* ── восстановление ────────────────────────────── */
+const OS_NAME={win:'Windows',mac:'macOS',linux:'Linux'};
+async function doRestore(){
+  if(busy) return;
+  let list=await api().restore_list();
+  for(;;){
+    const sn=list.snapshots||[];
+    if(!sn.length){
+      if(!await ask('Снимок не найден',`<p>В папке <b>${esc(list.folder)}</b> нет снимка для восстановления. Он появляется после бэкапа версией 0.8.0 или новее.</p>
+        <p>Если переезжаете с другого компьютера — выберите его папку бэкапа.</p>`,'Выбрать папку','Закрыть')) return;
+      const l=await api().restore_pick(); if(!l||!l.folder) return; list=l; continue;
+    }
+    const opts=sn.map((x,i)=>`<option value="${i}">${esc(x.host)} (${esc(x.user)}, ${OS_NAME[x.platform]||''}) — ${when(x.updated)}, сессий ${x.sessions}</option>`).join('');
+    const ok=await ask('Восстановить Claude',`<p>Вернутся сессии Claude Code с историей, память, скиллы, настройки и список сессий в Claude Desktop. Ничего не удаляется, более новое не заменяется.</p>
+      <label class="f">С какого компьютера<select id="rSnap">${opts}</select></label>
+      <p><button class="link" id="rOther">Другая папка…</button></p>`,'Показать, что изменится','Отмена',()=>{
+        $('rOther').onclick=()=>{ $('scrim').classList.remove('show'); $('mNo')._pick=true; $('mNo').onclick(); }; });
+    if($('mNo')._pick){ $('mNo')._pick=false; const l=await api().restore_pick(); if(!l||!l.folder) return; list=l; continue; }
+    if(!ok) return;
+    return restorePlan(sn[+$('rSnap').value].path);
+  }
+}
+function reportHtml(r){
+  const did=r.apply, li=[];
+  li.push(`${did?'восстановлено сессий':'новых сессий'}: <b>${r.new_sessions}</b>${r.updated_sessions?`, ${did?'дополнено':'будет дополнено'}: <b>${r.updated_sessions}</b>`:''}`);
+  if(r.same_sessions) li.push(`уже есть здесь: ${r.same_sessions}`);
+  if(r.kept_sessions) li.push(`здесь новее или другая версия, не меняются: ${r.kept_sessions}`);
+  li.push(`других файлов (память, подагенты, скиллы, список сессий): ${r.new_files}`);
+  if(r.merged.length) li.push((did?'дополнены настройки: ':'дополнятся настройки: ')+r.merged.map(p=>esc(p.split(/[\\/]/).pop())).join(', '));
+  if(r.account_changed) li.push('аккаунт Claude другой — сессии появятся в списке текущего аккаунта');
+  if(r.keep_days_set) li.push('Claude Code не будет стирать сессии старше 30 дней');
+  if(r.damaged_count) li.push(`повреждены в снимке, пропущены: ${r.damaged_count}`);
+  if(r.failed_count) li.push(`не удалось: ${r.failed_count} — подробности в журнале`);
+  return '<ul>'+li.map(x=>`<li>${x}</li>`).join('')+'</ul>';
+}
+async function restorePlan(path, map=[]){
+  setBusy(true,'Сравниваю…'); hero('run','Сравниваю снимок с этим компьютером','Ничего не меняется');
+  let r; try{ r=await api().restore_plan(path,map); } finally{ setBusy(false); render(); }
+  if(r.error){ toast(r.error); return; }
+  const miss=r.missing.slice(0,6);
+  const html=reportHtml(r)
+    +(miss.length?`<p>Папок проектов здесь нет. Скопируйте их на прежнее место или укажите, где они теперь (можно оставить как есть):</p>`
+      +miss.map((m,i)=>`<label class="f">${esc(m.path)} · сессий ${m.sessions}<input type="text" id="rMap${i}" value="${esc((map.find(x=>x[0]===m.path)||[])[1]||(m.now!==m.path?m.now:''))}" placeholder="новый путь"></label>`).join(''):'')
+    +(r.secrets.length?`<p>Ключи и пароли в снимок не попадают, ввести заново: ${r.secrets.slice(0,8).map(esc).join(', ')}.</p>`:'')
+    +(r.desktop&&r.desktop_running?'<p class="note">Сначала полностью закройте Claude Desktop: открытый Claude перезапишет список сессий. Его сеансы Code при этом прервутся.</p>':'');
+  if(!await ask('Что изменится',html,'Восстановить','Отмена')) return;
+  const m2=miss.map((m,i)=>[m.path,$('rMap'+i).value.trim()]).filter(x=>x[1]);
+  const s=await api().restore_apply(path,m2);
+  if(!s.started){ toast(s.error||'Не удалось запустить'); return; }
+  window._restore=[path,m2]; $('log').textContent=''; setBusy(true,'Восстанавливаю…'); hero('run','Восстанавливаю Claude','Не открывайте Claude Desktop до конца');
+}
+async function restoreDone(r){
+  setBusy(false); if(r.error) await refresh(); else await doPrepare(true,false);
+  if(r.error){ if(await ask('Не восстановлено',`<p>${esc(r.error)}</p>`,'Повторить','Закрыть') && window._restore) restorePlan(...window._restore); return; }
+  await ask('Готово',reportHtml(r)+`<p>Сессии, которые были в списке Claude Desktop, появятся во вкладке Code. Остальные открывает команда <code>claude --resume</code> в папке проекта. Чаты claude.ai появятся сами после входа в тот же аккаунт.</p>`
+    +(r.saved_to?`<p style="font-size:12.5px">Прежние версии изменённых файлов: ${esc(r.saved_to)}</p>`:''),'Понятно','Закрыть');
+}
+
 window.onBackend = async (e) => {
+  if(e.type==='restored'){ restoreDone(e.report); return; }
   if(e.type==='log') logLine(e.line);
   if(e.type==='done'){
     setBusy(false); await refresh();
@@ -505,6 +582,7 @@ $('btnFolder').onclick = ()=>api().open_dir();
 $('btnLog').onclick = ()=>api().open_log();
 $('btnPrep').onclick = ()=>doPrepare(false);
 $('btnKey').onclick = ()=>doReadKey(false);
+$('btnRestore').onclick = doRestore;
 $('btnMore').onclick = ()=>{ showAll=!showAll; renderHistory(); };
 $('btnDetails').onclick = ()=>{ const p=$('log'); p.classList.toggle('open'); $('btnDetails').textContent=p.classList.contains('open')?'Скрыть':'Подробности'; };
 $('btnDir').onclick = async ()=>{ const r=await api().choose_dir(); if(r.error) toast(r.error); if(r.changed){ toast('Папка изменена. Старые бэкапы остались в прежней папке.'); await refresh(); } };

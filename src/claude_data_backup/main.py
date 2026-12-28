@@ -27,6 +27,7 @@ from . import renderer
 from . import config as cfg
 from . import manifest as mf
 from . import history
+from . import snapshot
 from .i18n import t as _, init_language, save_language_preference
 from .log import setup_logging, get_logger
 from .html_viewer import generate_html as generate_html_viewer
@@ -625,6 +626,15 @@ def _run_incremental(backup_dir: Path, modes: str,
     else:
         stats["mode_c"] = {"status": "skipped", "reason": _("main.mode_c_skipped_user")}
 
+    # Копия для восстановления — отдельно от копии для чтения: её сбой не отменяет бэкап
+    if "c" in modes and cfg.load_config().get("snapshot", True):
+        try:
+            stats["snapshot"] = snapshot.create(backup_dir, logger)
+        except Exception as e:
+            logger(f"[Снимок] Копия для восстановления не обновлена: {e}")
+            log.exception("[Снимок] сбой")
+            stats["snapshot"] = {"status": "error", "reason": f"{type(e).__name__}: {e}"[:300]}
+
     # 合并 A + B：A 优先
     api_label = _("main.combined_source_api")
     cache_label = _("main.combined_source_cache")
@@ -1123,9 +1133,11 @@ def _build_viewer(out_dir: Path, stats: dict, logger: Callable[[str], None],
 
 
 def _determine_exit_code(stats: dict, modes: str) -> int:
-    """index.html не собран — данные сохранены, но итог не «успешно»."""
+    """index.html или копия для восстановления не готовы — данные сохранены, но итог не «успешно»."""
     code = _determine_exit_code_modes(stats, modes)
-    if code == EXIT_SUCCESS and (stats.get("viewer") or {}).get("status") == "error":
+    if code == EXIT_SUCCESS and (
+            (stats.get("viewer") or {}).get("status") == "error"
+            or (stats.get("snapshot") or {}).get("status") in ("error", "partial")):
         return EXIT_PARTIAL
     return code
 

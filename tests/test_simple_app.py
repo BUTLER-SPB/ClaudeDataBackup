@@ -1,6 +1,8 @@
 """Тесты автопоиска профиля, истории, расписания и перезапуска Desktop (fork BUTLER-SPB)."""
 from __future__ import annotations
 
+import sys
+
 import os
 import time
 from datetime import datetime, timedelta
@@ -171,6 +173,7 @@ def test_locked_cookies_fall_back_to_stored_key(monkeypatch):
     assert cookies.read_session_key_from_desktop() == (None, "locked")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="только Windows")
 def test_relaunch_command_msix(tmp_path):
     pkg = tmp_path / "WindowsApps" / "Claude_6.1.0.0_x64__pzs8sxrjxfjjc"
     (pkg / "app").mkdir(parents=True)

@@ -279,6 +279,7 @@ def list_desktop_processes() -> list[ProcInfo]:
             return [x for x in _win_list_processes("claude.exe") if _is_desktop_exe(x.exe)]
         if p == "mac":
             return _mac_list_processes()
+        return _linux_list_processes()
     except Exception:
         pass
     return []
@@ -319,6 +320,27 @@ def _mac_list_processes() -> list[ProcInfo]:
         return subprocess.run(["ps", "-axww", "-o", cols], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=10).stdout
     return parse_mac_ps(ps("pid=,uid=,comm="), ps("pid=,command="), os.getuid())
+
+
+def _linux_list_processes(proc: Path = Path("/proc")) -> list[ProcInfo]:
+    """Процессы Claude Desktop этого пользователя. CLI Claude Code отсекается:
+    рядом с его исполняемым файлом нет resources/."""
+    out = []
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if d.stat().st_uid != os.getuid():
+                continue
+            exe = os.readlink(d / "exe").removesuffix(" (deleted)")
+            if not Path(exe).name.lower().startswith("claude") or not _is_desktop_exe(exe):
+                continue
+            cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        except OSError:
+            continue
+        if Path(exe).name != "chrome_crashpad_handler":
+            out.append(ProcInfo(pid=int(d.name), exe=exe, cmdline=cmd))
+    return out
 
 
 def _win_list_processes(image_name: str) -> list[ProcInfo]:

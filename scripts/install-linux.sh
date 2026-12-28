@@ -65,7 +65,7 @@ if [ "$UNINSTALL" = 1 ]; then
   rm -f "$UNIT_DIR/$UNIT"
   has_systemd_user && systemctl --user daemon-reload 2>/dev/null || true
   [ -x "$PY" ] && "$PY" -c 'from claude_data_backup import linux_task; linux_task.remove()' 2>/dev/null || true
-  rm -f "$BIN/claude-backup-web" "$BIN/claude-backup-open" "$DESKTOP"
+  rm -f "$BIN/claude-backup-web" "$BIN/claude-backup-open" "$BIN/claude-backup-restore" "$DESKTOP"
   rm -rf "$BASE"
   step "Удалено. Бэкапы и настройки (~/.claude-data-backup) сохранены."
   exit 0
@@ -124,7 +124,13 @@ cat > "$BIN/claude-backup-open" <<EOF
 URL="\$("$PY" -m claude_data_backup.app_server --port "$PORT" --print-url)"
 exec xdg-open "\$URL"
 EOF
-chmod +x "$BIN/claude-backup-web" "$BIN/claude-backup-open"
+cat > "$BIN/claude-backup-restore" <<EOF
+#!/bin/sh
+# Восстановить Claude из снимка (без --apply — только показать план)
+export PYTHONUTF8=1
+exec "$PY" -m claude_data_backup.snapshot "\$@"
+EOF
+chmod +x "$BIN/claude-backup-web" "$BIN/claude-backup-open" "$BIN/claude-backup-restore"
 
 mkdir -p "$(dirname "$DESKTOP")"
 ICON="$("$PY" -c 'import claude_data_backup, pathlib; print(pathlib.Path(claude_data_backup.__file__).with_name("app-icon.ico"))')"
