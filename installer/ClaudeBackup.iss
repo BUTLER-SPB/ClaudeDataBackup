@@ -1,7 +1,8 @@
 ﻿; Установщик «Бэкап Claude» для Windows: мастер вместо командной строки.
 ; Сам ничего не ставит — запускает scripts\install.ps1 без окна консоли и показывает ход.
-; Программа скачивается свежей из ветки main, поэтому повторный запуск того же файла обновляет её.
-; Сборка: ISCC.exe /DAppVersion=0.9.1 installer\ClaudeBackup.iss  (файл — UTF-8 с BOM)
+; Python, библиотеки и программа лежат внутри (dist\bundle.zip) — интернет для установки не нужен:
+; серверы с пакетами открываются не во всех сетях.
+; Сборка: installer\build.ps1  (этот файл — UTF-8 с BOM)
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -42,7 +43,7 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Messages]
 ru.WelcomeLabel1=Бэкап Claude
-ru.WelcomeLabel2=Программа сохраняет чаты claude.ai и сессии Claude Code, а потом помогает их восстановить.%n%nНужен интернет. Установка занимает 1–3 минуты, права администратора не нужны.%n%nЕсли программа уже стоит, она обновится: бэкапы и настройки сохранятся. Открытая программа закроется, поэтому дождитесь конца бэкапа, если он идёт.
+ru.WelcomeLabel2=Программа сохраняет чаты claude.ai и сессии Claude Code, а потом помогает их восстановить.%n%nУстановка занимает около минуты. Интернет и права администратора не нужны.%n%nЕсли программа уже стоит, она обновится: бэкапы и настройки сохранятся. Открытая программа закроется, поэтому дождитесь конца бэкапа, если он идёт.
 ru.ClickNext=Нажмите «Установить», чтобы начать, или «Отмена», чтобы выйти.
 ru.FinishedHeadingLabel=Готово
 ru.FinishedLabel=«Бэкап Claude» установлен. Ярлык Claude Backup — на рабочем столе и в меню «Пуск».
@@ -51,6 +52,7 @@ ru.ConfirmUninstall=Удалить «Бэкап Claude»?%n%nБэкапы и н�
 
 [Files]
 Source: "..\scripts\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\bundle.zip"; Flags: dontcopy
 Source: "..\assets\app-icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
@@ -66,7 +68,7 @@ var
 
 procedure InitializeWizard;
 begin
-  Page := CreateOutputMarqueeProgressPage('Установка', 'Это займёт 1–3 минуты. Окно закрывать не нужно.');
+  Page := CreateOutputMarqueeProgressPage('Установка', 'Это займёт около минуты. Окно закрывать не нужно.');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -78,12 +80,8 @@ end;
 procedure OnLine(const S: String; const Error, FirstLine: Boolean);
 begin
   Log(S);
-  if Pos('Installing uv', S) > 0 then
-    Page.SetText('Готовлю компоненты…', '')
-  else if (Pos('Downloading BUTLER', S) > 0) or (Pos('Copying source', S) > 0) then
-    Page.SetText('Скачиваю программу…', '')
-  else if Pos('Getting Python', S) > 0 then
-    Page.SetText('Скачиваю Python только для этой программы…', '')
+  if Pos('Unpacking', S) > 0 then
+    Page.SetText('Распаковываю…', '')
   else if Pos('Installing the app', S) > 0 then
     Page.SetText('Устанавливаю программу и всё, что ей нужно…', '')
   else if Pos('Installing WebView2', S) > 0 then
@@ -105,12 +103,13 @@ begin
   Code := -1;
   Reason := '';
   ExtractTemporaryFile('install.ps1');
+  ExtractTemporaryFile('bundle.zip');
   Page.SetText('Начинаю…', '');
   Page.Show;
   try
     try
       Ok := ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install.ps1') + '" -NoLaunch',
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\install.ps1') + '" -Bundle "' + ExpandConstant('{tmp}\bundle.zip') + '" -NoLaunch',
         ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code, @OnLine);
     except
       Ok := False;
@@ -122,7 +121,7 @@ begin
   if (not Ok) or (Code <> 0) then
   begin
     Result := 'Установить не получилось. Прежняя версия, если она была, не тронута.' + #13#10 +
-      'Проверьте интернет и запустите установщик ещё раз.' + #13#10#13#10;
+      'Перезагрузите компьютер и запустите установщик ещё раз.' + #13#10#13#10;
     if Reason <> '' then
       Result := Result + 'Причина: ' + Reason + #13#10#13#10;
     Result := Result +
