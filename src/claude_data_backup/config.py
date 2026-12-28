@@ -17,6 +17,7 @@ _DEFAULTS: dict[str, Any] = {
         "claude_ai": True,
         "claude_code": True,
     },
+    "snapshot": True,         # копия для восстановления (snapshot.py)
     "claude_code_projects": {
         "_mode": "all",       # "all" | "selected" | "none"
         "_selected": [],      # 项目目录名列表（_mode="selected" 时生效）

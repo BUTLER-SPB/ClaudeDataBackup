@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 import json
+import re
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -70,6 +71,9 @@ def _derive_title(events: list[dict]) -> str:
     return _("cli_exporter.no_user_input")
 
 
+_UUID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
 def parse_session(path: Path, category: Category, project: str) -> SessionData | None:
     """流式读一个 .jsonl 文件，返回 SessionData。读不下来返回 None。"""
     events: list[dict] = []
@@ -104,6 +108,11 @@ def parse_session(path: Path, category: Category, project: str) -> SessionData |
                     model = model or m.get("model") or ""
     except OSError:
         return None
+
+    # Продолженная (ответвлённая) сессия начинается строками родителя с его sessionId —
+    # id берём из имени файла, иначе она затирала бы родителя (fork BUTLER-SPB, v0.8.0)
+    if _UUID_RE.fullmatch(path.stem):
+        session_id = path.stem
 
     sd = SessionData(
         project=project,

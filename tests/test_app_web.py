@@ -1,6 +1,8 @@
 """Тесты Python-части окна app_web (без запуска WebView)."""
 from __future__ import annotations
 
+import sys
+
 import json
 import subprocess
 from pathlib import Path
@@ -45,6 +47,7 @@ def test_compact_prep_has_no_secrets():
     assert c["key"]["saved_at"] == "x"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="только Windows")
 def test_read_key_timeout_relaunches_and_releases(monkeypatch, tmp_config):
     from claude_data_backup import desktop_control, paths
     launched = []
@@ -62,6 +65,7 @@ def test_read_key_timeout_relaunches_and_releases(monkeypatch, tmp_config):
     assert not api._busy.locked()            # окно не остаётся «занятым»
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="только Windows")
 def test_read_key_parses_helper_json(monkeypatch, tmp_config):
     from claude_data_backup import desktop_control, paths
     monkeypatch.setattr(desktop_control, "current_relaunch_command", lambda: None)
