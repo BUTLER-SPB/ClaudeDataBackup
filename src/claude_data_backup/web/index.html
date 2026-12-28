@@ -143,7 +143,7 @@ input[type=time]{height:34px;border:1px solid var(--line);border-radius:10px;bac
 .rest-note{flex:1;min-width:0;color:var(--muted);font-size:12.5px}
 .modal{max-height:calc(100vh - 40px);overflow:auto}
 .modal label.f{display:block;color:var(--muted);font-size:12.5px;margin:0 0 10px;word-break:break-all}
-.modal input[type=text],.modal select{width:100%;height:34px;margin-top:4px;border:1px solid var(--line);border-radius:10px;
+.modal input[type=text],.modal input[type=password],.modal select{width:100%;height:34px;margin-top:4px;border:1px solid var(--line);border-radius:10px;
   background:var(--surface-2);color:var(--text);padding:0 10px;font:inherit}
 .modal .note{background:var(--warn-soft);border-radius:10px;padding:10px 12px;color:var(--text);font-size:13px}
 
@@ -271,6 +271,10 @@ header h1{white-space:nowrap}
         <div class="sched-note" id="schedNote">Проверяю…</div>
       </div>
       <div class="set">
+        <div class="set-label">Копия на Яндекс.Диске</div>
+        <div class="path"><span class="rest-note" id="cloudNote">—</span><button class="btn small" id="btnCloud">Подключить…</button></div>
+      </div>
+      <div class="set">
         <div class="set-label">Восстановление</div>
         <div class="path"><span class="rest-note" id="restNote">—</span><button class="btn small" id="btnRestore">Восстановить…</button></div>
       </div>
@@ -322,7 +326,7 @@ function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('sho
 function ask(title, html, yes='Продолжить', no='Позже', init){ return new Promise(res=>{ $('mTitle').textContent=title; $('mBody').innerHTML=html; $('mYes').textContent=yes; $('mNo').textContent=no;
   $('scrim').classList.add('show'); const done=v=>{ $('scrim').classList.remove('show'); res(v); }; $('mYes').onclick=()=>done(true); $('mNo').onclick=()=>done(false); if(init) init(); }); }
 function chip(id, cls, text){ const c=$(id); c.className='chip '+cls; c.textContent=text; }
-function setBusy(on, label){ busy=on; ['btnBackup','btnKey','btnPrep','btnDir','btnRestore'].forEach(i=>$(i).disabled=on);
+function setBusy(on, label){ busy=on; ['btnBackup','btnKey','btnPrep','btnDir','btnRestore','btnCloud'].forEach(i=>$(i).disabled=on);
   $('btnBackup').querySelector('span').textContent = on ? (label||'Подождите…') : 'Сделать бэкап'; }
 function hero(state, title, sub){ const h=$('hero'); h.className='card hero s-'+state+(state==='run'?' running':''); $('statusIc').innerHTML=IC[state]||IC.idle; $('heroTitle').textContent=title; $('heroSub').textContent=sub||''; }
 function logLine(l){ const p=$('log'); p.textContent += l+'\n'; p.scrollTop=p.scrollHeight; $('cur').textContent=l; }
@@ -415,6 +419,7 @@ function renderHero(){
                 : 'чаты claude.ai не сохранены — нажмите «Сделать бэкап» и пройдите проверку claude.ai в открывшемся окне')
              : `чаты claude.ai не сохранены — ${A_KIND[last.mode_a.kind]}`)
           : 'чаты claude.ai не сохранены — подключите claude.ai'))
+    : (last.cloud||{}).status==='error' ? `на Яндекс.Диск не отправлено — ${last.cloud.reason}`
     : 'часть данных не сохранена';
   hero('warn','Сохранено частично', `${tail} · ${why}`);
 }
@@ -426,6 +431,12 @@ function renderStats(){
   const sn=(S.snapshots||[]).find(x=>x.this);
   $('restNote').textContent = sn ? `Снимок ${when(sn.updated)}: ${sn.sessions} ${plural(sn.sessions,'сессия','сессии','сессий')} Claude Code, ${size(sn.bytes)}`
     : 'Снимок появится после бэкапа. Можно восстановить и с другого компьютера.';
+  const c=S.cloud||{}, l=c.last;
+  $('btnCloud').textContent = c.connected ? 'Настроить…' : 'Подключить…';
+  $('cloudNote').textContent = !c.connected ? 'Не подключён — копия есть только на этом компьютере'
+    : !l ? 'Подключён, ещё ничего не отправлено'
+    : l.status==='ok' ? `Отправлено ${when(l.ok_time)}${c.encrypted?', зашифровано':', без шифрования'}`
+    : `Не отправлено ${when(l.time)}: ${l.reason}`;
 }
 
 function renderTask(){
@@ -452,6 +463,7 @@ function renderHistory(){
     else if(A_KIND[a.kind]) tags.push(`claude.ai: ${A_KIND[a.kind]}`);
     if(c.status==='ok') tags.push(`Claude Code +${c.new||0}`);
     const sn=r.snapshot||{}; if(sn.status && sn.status!=='ok') tags.push('снимок: '+(sn.status==='partial'?'не всё':'ошибка'));
+    const cl=r.cloud||{}; if(cl.status) tags.push(cl.status==='ok'?'Яндекс.Диск':'Яндекс.Диск: не отправлено');
     if(r.error) tags.push('см. журнал');
     return `<div class="item"><span class="dot ${cls}"></span><div class="item-main"><div class="item-title">${dayLabel(d)}, ${hm(d)} · ${res}</div>
       <div class="item-meta">${TRIG[r.trigger]||r.trigger} · ${dur(r.duration_s)}</div></div>
@@ -492,23 +504,82 @@ async function doBackup(){
   $('log').textContent=''; setBusy(true,'Идёт бэкап…'); hero('run','Идёт бэкап','Можно свернуть окно — бэкап продолжится');
 }
 
-/* ── восстановление ────────────────────────────── */
-const OS_NAME={win:'Windows',mac:'macOS',linux:'Linux'};
-async function doRestore(){
+/* ── Яндекс.Диск ───────────────────────────────── */
+async function doCloud(){
   if(busy) return;
-  let list=await api().restore_list();
+  const c=S.cloud||{};
+  if(!c.connected) return cloudConnect();
+  const again=(c.last||{}).kind==='auth';
+  const yes=await ask('Яндекс.Диск',`<p>Копия уходит на Диск после каждого бэкапа, в папку <b>${esc(c.folder)}</b>. ${c.encrypted?'Содержимое зашифровано вашим паролем.':'Файлы не зашифрованы.'}</p>
+    ${again?'<p class="note">Вход в Яндекс больше не действует, подключите заново.</p>':''}
+    <p><button class="link" id="cOff">Отключить на этом компьютере</button></p>`, again?'Подключить заново':'Отправить сейчас','Закрыть',()=>{
+      $('cOff').onclick=async()=>{ $('mNo').onclick(); await api().cloud_disconnect(); toast('Яндекс.Диск отключён. Файлы на Диске остались.'); await refresh(); }; });
+  if(!yes) return;
+  if(again) return cloudConnect();
+  cloudUpload();
+}
+async function cloudConnect(err='', then=null){
+  const ok=await ask('Подключить Яндекс.Диск',`${err?`<p class="note">${esc(err)}</p>`:''}
+    <p>После каждого бэкапа копия будет уходить на ваш Диск. В переписке бывают пароли и рабочие данные, поэтому лучше её зашифровать.</p>
+    <label class="f">Пароль для шифрования<input type="password" id="cP1" autocomplete="new-password"></label>
+    <label class="f">Ещё раз<input type="password" id="cP2" autocomplete="new-password"></label>
+    <p style="font-size:12.5px"><b>Сохраните этот пароль отдельно:</b> без него копию с Диска не восстановить. Это не пароль от Яндекса. Уже подключали этот Диск на другом компьютере — введите тот же пароль. Чтобы не шифровать, оставьте поля пустыми.</p>`,'Дальше','Отмена');
+  if(!ok) return;
+  const p=$('cP1').value; if(p!==$('cP2').value) return cloudConnect('Пароли не совпали', then);
+  if(p && p.length<8) return cloudConnect('Нужно не меньше 8 символов', then);
+  if(!p && !await ask('Без шифрования?','<p>Вся переписка будет лежать на Диске в открытом виде: её прочитает любой, кто получит доступ к вашему Яндексу или к ссылке на папку.</p>','Не шифровать','Отмена')) return;
+  setBusy(true,'Подключаю…'); hero('run','Готовлю вход в Яндекс','В первый раз скачивается rclone, около 30 МБ');
+  let r; try{ r=await api().cloud_connect(p||null); } finally{ setBusy(false); render(); }
+  if(r.error){ toast(r.error); return; }
+  window._cloudThen=then;
+  const u=r.url;
+  const wait=await ask('Войдите в Яндекс',`<p>Нажмите кнопку, войдите в аккаунт, на чей Диск класть копию, и разрешите доступ. Пароль от Яндекса программа не видит.</p>
+    <p style="font-size:12.5px">Окно закроется само, когда Яндекс ответит. Страница входа открывается на этом же компьютере.</p>`,'Открыть страницу входа','Отмена',()=>{
+      const go=()=>api().cloud_open_login(u); $('mYes').onclick=go; window._cloudWait=true; });
+  if(!wait && window._cloudWait){ window._cloudWait=false; await api().cloud_cancel(); }
+}
+async function cloudConnected(e){
+  if(window._cloudWait){ window._cloudWait=false; $('scrim').classList.remove('show'); }
+  await refresh();
+  if(!e.ok){ if(e.kind==='password') return cloudConnect(e.error, window._cloudThen); toast(e.error); return; }
+  toast('Яндекс.Диск подключён');
+  const f=window._cloudThen; window._cloudThen=null; if(f) return f();
+  if(S.has_backup) cloudUpload();
+}
+async function cloudUpload(){
+  const r=await api().cloud_upload(); if(!r.started){ toast(r.error); return; }
+  $('log').textContent=''; setBusy(true,'Отправляю…'); hero('run','Отправляю копию на Яндекс.Диск','Можно свернуть окно — отправка продолжится');
+}
+/* снимок с Диска → обычное восстановление */
+async function restoreFromCloud(){
+  if(!(S.cloud||{}).connected) return cloudConnect('', restoreFromCloud);
+  setBusy(true,'Смотрю Диск…'); let l; try{ l=await api().cloud_list(); } finally{ setBusy(false); }
+  if(l.error){ toast(l.error); return; }
+  if(!l.machines.length){ toast('На Диске нет копий Claude'); return; }
+  if(!await ask('Копии на Яндекс.Диске',`<label class="f">С какого компьютера<select id="cM">${l.machines.map(m=>`<option>${esc(m)}</option>`).join('')}</select></label>
+    <p>Снимок скачается в папку бэкапа, затем покажу, что изменится.</p>`,'Скачать','Отмена')) return;
+  const r=await api().cloud_download($('cM').value); if(!r.started){ toast(r.error); return; }
+  $('log').textContent=''; setBusy(true,'Скачиваю…'); hero('run','Скачиваю снимок с Яндекс.Диска','');
+}
+
+/* ── восстановление ────────────────────────────── */
+const cloudLink=()=>{ $('rCloud').onclick=()=>{ $('mNo').onclick(); restoreFromCloud(); }; };
+const OS_NAME={win:'Windows',mac:'macOS',linux:'Linux'};
+async function doRestore(from){
+  if(busy) return;
+  let list=from&&from.snapshots ? from : await api().restore_list();
   for(;;){
     const sn=list.snapshots||[];
     if(!sn.length){
       if(!await ask('Снимок не найден',`<p>В папке <b>${esc(list.folder)}</b> нет снимка для восстановления. Он появляется после бэкапа версией 0.8.0 или новее.</p>
-        <p>Если переезжаете с другого компьютера — выберите его папку бэкапа.</p>`,'Выбрать папку','Закрыть')) return;
+        <p>Если переезжаете с другого компьютера — выберите его папку бэкапа или <button class="link" id="rCloud">скачайте копию с Яндекс.Диска</button>.</p>`,'Выбрать папку','Закрыть',cloudLink)) return;
       const l=await api().restore_pick(); if(!l||!l.folder) return; list=l; continue;
     }
     const opts=sn.map((x,i)=>`<option value="${i}">${esc(x.host)} (${esc(x.user)}, ${OS_NAME[x.platform]||''}) — ${when(x.updated)}, сессий ${x.sessions}</option>`).join('');
     const ok=await ask('Восстановить Claude',`<p>Вернутся сессии Claude Code с историей, память, скиллы, настройки и список сессий в Claude Desktop. Ничего не удаляется, более новое не заменяется.</p>
       <label class="f">С какого компьютера<select id="rSnap">${opts}</select></label>
-      <p><button class="link" id="rOther">Другая папка…</button></p>`,'Показать, что изменится','Отмена',()=>{
-        $('rOther').onclick=()=>{ $('scrim').classList.remove('show'); $('mNo')._pick=true; $('mNo').onclick(); }; });
+      <p><button class="link" id="rOther">Другая папка…</button> &nbsp; <button class="link" id="rCloud">С Яндекс.Диска…</button></p>`,'Показать, что изменится','Отмена',()=>{
+        cloudLink(); $('rOther').onclick=()=>{ $('scrim').classList.remove('show'); $('mNo')._pick=true; $('mNo').onclick(); }; });
     if($('mNo')._pick){ $('mNo')._pick=false; const l=await api().restore_pick(); if(!l||!l.folder) return; list=l; continue; }
     if(!ok) return;
     return restorePlan(sn[+$('rSnap').value].path);
@@ -552,6 +623,9 @@ async function restoreDone(r){
 
 window.onBackend = async (e) => {
   if(e.type==='restored'){ restoreDone(e.report); return; }
+  if(e.type==='cloud_connected'){ cloudConnected(e); return; }
+  if(e.type==='cloud_uploaded'){ setBusy(false); await refresh(); const r=e.result; toast(r.status==='ok'?'Копия на Яндекс.Диске обновлена':'Не отправлено: '+r.reason); return; }
+  if(e.type==='cloud_downloaded'){ setBusy(false); render(); const r=e.result; if(r.status==='ok') doRestore(r); else toast(r.reason); return; }
   if(e.type==='log') logLine(e.line);
   if(e.type==='done'){
     setBusy(false); await refresh();
@@ -582,7 +656,8 @@ $('btnFolder').onclick = ()=>api().open_dir();
 $('btnLog').onclick = ()=>api().open_log();
 $('btnPrep').onclick = ()=>doPrepare(false);
 $('btnKey').onclick = ()=>doReadKey(false);
-$('btnRestore').onclick = doRestore;
+$('btnRestore').onclick = ()=>doRestore();
+$('btnCloud').onclick = doCloud;
 $('btnMore').onclick = ()=>{ showAll=!showAll; renderHistory(); };
 $('btnDetails').onclick = ()=>{ const p=$('log'); p.classList.toggle('open'); $('btnDetails').textContent=p.classList.contains('open')?'Скрыть':'Подробности'; };
 $('btnDir').onclick = async ()=>{ const r=await api().choose_dir(); if(r.error) toast(r.error); if(r.changed){ toast('Папка изменена. Старые бэкапы остались в прежней папке.'); await refresh(); } };

@@ -55,6 +55,10 @@ BIN="$HOME/.local/bin"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT="claude-backup-web.service"
 DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/claude-backup.desktop"
+# Ярлык на рабочем столе — если рабочий стол есть (на сервере без графики папки нет)
+DESK_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+[ -n "$DESK_DIR" ] || DESK_DIR="$HOME/Desktop"
+SHORTCUT="$DESK_DIR/claude-backup.desktop"
 
 has_systemd_user() { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }
 
@@ -65,7 +69,7 @@ if [ "$UNINSTALL" = 1 ]; then
   rm -f "$UNIT_DIR/$UNIT"
   has_systemd_user && systemctl --user daemon-reload 2>/dev/null || true
   [ -x "$PY" ] && "$PY" -c 'from claude_data_backup import linux_task; linux_task.remove()' 2>/dev/null || true
-  rm -f "$BIN/claude-backup-web" "$BIN/claude-backup-open" "$BIN/claude-backup-restore" "$DESKTOP"
+  rm -f "$BIN/claude-backup-web" "$BIN/claude-backup-open" "$BIN/claude-backup-restore" "$DESKTOP" "$SHORTCUT"
   rm -rf "$BASE"
   step "Удалено. Бэкапы и настройки (~/.claude-data-backup) сохранены."
   exit 0
@@ -144,6 +148,12 @@ Icon=$ICON
 Terminal=false
 Categories=Utility;
 EOF
+# xdg-user-dir без настроек возвращает сам $HOME — туда ярлык не кладём
+if [ -d "$DESK_DIR" ] && [ "${DESK_DIR%/}" != "${HOME%/}" ]; then
+  install -m 755 "$DESKTOP" "$SHORTCUT" || step "Ярлык на рабочий стол положить не удалось — программа есть в меню приложений."
+  # GNOME запускает ярлык только с пометкой «доверенный»; в KDE хватает права на запуск
+  command -v gio >/dev/null && gio set "$SHORTCUT" metadata::trusted true 2>/dev/null || true
+fi
 
 URL="$("$PY" -m claude_data_backup.app_server --port "$PORT" --print-url)"
 SERVICE_OK=0

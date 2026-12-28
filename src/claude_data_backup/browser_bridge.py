@@ -61,6 +61,17 @@ _POLL_JS = """(function(){var v=window.__cdb&&window.__cdb[%d];
 if(v){delete window.__cdb[%d];return JSON.stringify(v);}return null;})()"""
 
 
+# Сама страница — JSON API; до подстановки ключа это «Invalid authorization», и окно
+# выглядело сломанным. Вместо неё — пояснение.
+_NOTICE_JS = """(function(){if(window.__cdbNotice||!document.body)return 1;window.__cdbNotice=1;
+document.title='Бэкап Claude: не закрывайте';var b=document.body;b.textContent='';
+b.style.cssText='margin:0;padding:48px 32px;font:16px/1.5 system-ui,sans-serif;background:#F4F5F7;color:#14161A';
+[['h2','Скачиваю чаты claude.ai'],['p','Это окно нужно программе «Бэкап Claude». Не закрывайте его, можно свернуть: '
++'оно закроется само, когда чаты будут сохранены.']].forEach(function(x){
+var e=document.createElement(x[0]);e.textContent=x[1];b.appendChild(e);});return 1;})()"""
+CLOSED_TEXT = "окно claude.ai закрыли до конца бэкапа — сделайте бэкап ещё раз и не закрывайте его"
+
+
 def _err(text: str) -> dict:
     return {"status": 0, "content_type": "", "cf_mitigated": "", "body": text}
 
@@ -104,7 +115,19 @@ class BrowserSession:
                                         hidden=True)
         return cls(win, session_key, on_status)
 
+    def _closed(self) -> bool:
+        """Пользователь закрыл окно (Chrome или pywebview)."""
+        try:
+            if getattr(self.window, "closed", False) is True:
+                return True
+            ev = getattr(getattr(self.window, "events", None), "closed", None)
+            return bool(ev is not None and ev.is_set() is True)
+        except Exception:
+            return False
+
     def _js(self, script: str):
+        if self._closed():
+            return None
         try:
             return self.window.evaluate_js(script)
         except Exception:
@@ -164,6 +187,8 @@ class BrowserSession:
     # ── запросы ─────────────────────────────────────────────
     def _fetch_raw(self, path: str, timeout: float = FETCH_TIMEOUT_S,
                    binary: bool = False) -> dict:
+        if self._closed():
+            return _err(CLOSED_TEXT)
         self._seq += 1
         rid = self._seq
         if self._js(_FETCH_JS % (rid, "true" if binary else "false", json.dumps(path))) is None:
@@ -176,6 +201,8 @@ class BrowserSession:
                     return json.loads(raw)
                 except ValueError:
                     return _err("окно claude.ai вернуло неверный ответ")
+            if self._closed():
+                return _err(CLOSED_TEXT)
             self._sleep(0.1)
         return _err(f"окно claude.ai не получило ответ за {int(timeout)} с")
 
@@ -189,6 +216,8 @@ class BrowserSession:
         challenge_since: float | None = None
         failures = 0
         while self._clock() < deadline:
+            if self._closed():
+                return _err(CLOSED_TEXT)
             st = self._state()
             if st and st.get("challenge"):
                 challenge_since = challenge_since or self._clock()
@@ -196,6 +225,7 @@ class BrowserSession:
                     self._show()
             elif st and st.get("host") == "claude.ai" and st.get("ready") == "complete":
                 challenge_since = None
+                self._js(_NOTICE_JS)
                 self._inject_key()
                 res = self._fetch_raw(PROBE_URL[len(ORIGIN):], 60)
                 if res.get("status") == 200:

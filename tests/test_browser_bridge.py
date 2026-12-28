@@ -256,3 +256,24 @@ def test_direct_download_stops_after_protection_refusals(monkeypatch, tmp_path):
     assert file_extractor._download_api_files(files, tmp_path, index, "sk", msgs.append) == 0
     assert len(calls) == file_extractor.BLOCKED_STOP_AFTER
     assert index == {}                       # не помечены — скачаются в следующий раз
+
+
+def test_closed_window_is_noticed_at_once():
+    """Окно закрыли посреди запроса — ошибка сразу, без ожидания таймаута."""
+    slept = []
+
+    class W(FakeWindow):
+        closed = False
+
+        def evaluate_js(self, script):
+            if "window.__cdb[" in script and "fetch(" not in script:
+                self.closed = True             # закрыли, пока ждали ответа
+                return None
+            return super().evaluate_js(script)
+    w = W(lambda path, win: {"status": 200, "content_type": "application/json", "cf_mitigated": "", "body": "[]"})
+    s = browser_bridge.BrowserSession(w, "sk", sleep=slept.append)
+    s._ready = True
+    assert "закрыли" in s.fetch("/api/x")["body"] and not slept
+    assert "закрыли" in s.fetch("/api/y")["body"]
+    s._ready = False
+    assert "закрыли" in s.fetch("/api/z")["body"] and not slept
