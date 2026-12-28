@@ -13,9 +13,11 @@ if ($env:IS_TAG -ne "true") {
 # the two differently (folder junctions). This starts a program with plain user rights.
 $plain = "$env:LOCALAPPDATA\Temp\cdb-ci"; New-Item -ItemType Directory -Force $plain | Out-Null
 function Start-Plain([string]$name, [string[]]$lines) {
-    # No PowerShell 7 module path, as when started from Explorer
-    (@("@echo off", "set PSModulePath=") + $lines) | Set-Content "$plain\$name.cmd" -Encoding ascii
-    & runas /machine:amd64 /trustlevel:0x20000 "cmd /c $plain\$name.cmd"
+    # As when started from Explorer: no PowerShell 7 module path, no traces of GitHub Actions
+    (@("@echo off", "set PSModulePath=", "set GITHUB_PATH=", "set GITHUB_ENV=", "set GITHUB_ACTIONS=", "set CI=") + $lines) | Set-Content "$plain\$name.cmd" -Encoding ascii
+    & runas /trustlevel:0x20000 "cmd /c $plain\$name.cmd"
+    # Newer Windows wants the architecture, older does not know the option
+    if ($LASTEXITCODE) { & runas /machine:amd64 /trustlevel:0x20000 "cmd /c $plain\$name.cmd" }
     "runas $name exit code $LASTEXITCODE"
 }
 
