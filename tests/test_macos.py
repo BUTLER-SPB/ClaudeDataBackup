@@ -145,3 +145,13 @@ def test_mac_decrypt_roundtrip():
     pad = 16 - len(pt) % 16
     enc = b"v10" + AES.new(key, AES.MODE_CBC, b" " * 16).encrypt(pt + bytes([pad]) * pad)
     assert cookies._mac_decrypt(enc, key, host, 24) == value.decode()
+
+
+def test_install_scripts_no_variable_before_cyrillic():
+    """bash 3.2 на macOS считает байты кириллицы и «…» частью имени: $DIR… → unbound variable."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    files = [root / "scripts/install.sh", *(root / "installer/mac").glob("*.sh"), root / "installer/mac/postinstall"]
+    for f in files:
+        assert not re.search(r"\$[A-Za-z_]\w*(?<=[A-Za-z0-9_])[^\x00-\x7f]", f.read_text(encoding="utf-8"), re.A), f.name

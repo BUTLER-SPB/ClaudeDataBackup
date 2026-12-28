@@ -25,12 +25,13 @@ block astral.sh releases.astral.sh github.com codeload.github.com objects.github
 if curl -s -m 5 -o /dev/null https://pypi.org/; then fail "servers are still reachable"; fi
 ok "package servers are unreachable"
 
+N="${1:-clean}"; screencapture -x "shots/$N-1-before.png" || true
 T=$SECONDS; pkg || fail "pkg install"; ok "pkg installed without sudo and internet in $((SECONDS - T)) s"
 check "app in ~/Applications" test -d "$APP"
 check "own Python" test -n "$(ls -d "$BASE"/python/cpython-3.12.*)"
 for _ in $(seq 20); do running && break; sleep 1; done
 check "app is running after install" running
-sleep 6; screencapture -x shots/app.png || echo "no screenshot"
+sleep 6; screencapture -x "shots/$N-2-app.png" || echo "no screenshot"
 check "app is still running" running
 file "$BASE"/python/cpython-3.12.*/bin/python3.12 | sed 's/.*: /OK    /'
 check "version" "$PY" -c 'import claude_data_backup as c; print("version", c.__version__)'

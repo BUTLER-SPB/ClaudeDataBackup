@@ -92,7 +92,9 @@ fi
 
 mkdir -p "$BASE"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# bash 3.2 (macOS) при некоторых ошибках завершается с кодом 0 — тогда сбой выглядел бы успехом
+DONE=0
+trap 'rm -rf "$TMP"; [ "$DONE" = 1 ] || exit 1' EXIT
 # Процессор спрашиваем у системы: из-под Rosetta uname отвечает x86_64 и на Apple Silicon
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then ARCH=aarch64; else ARCH=x86_64; fi
 
@@ -127,7 +129,7 @@ else
   # 2. Исходники и Python
   mkdir -p "$TMP/src-copy"
   if [ -n "$SOURCE_DIR" ]; then
-    step "Копирую исходники из $SOURCE_DIR…"
+    step "Копирую исходники из ${SOURCE_DIR}…"
     cp -R "$SOURCE_DIR/pyproject.toml" "$SOURCE_DIR/README.md" "$SOURCE_DIR/src" "$TMP/src-copy/"
   else
     step "Скачиваю $REPO ($REF)…"
@@ -242,6 +244,7 @@ fi
 
 step "Готово. «Claude Backup» — в папке «Программы» вашей учётной записи (~/Applications) и в Launchpad."
 [ "$NO_LAUNCH" = 1 ] || open "$BUNDLE"
+DONE=1
 }
 
 main "$@" </dev/null
