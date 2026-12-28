@@ -9,14 +9,14 @@ on:
 permissions:
   contents: read
 
+# Новая отправка отменяет прежнюю проверку: Mac у GitHub в дефиците
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15-intel]   # Mac с Apple Silicon у GitHub часто заняты
-    name: tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 15
     env:
       PYTHONUTF8: "1"
@@ -76,11 +76,9 @@ jobs:
           path: shots/
           if-no-files-found: ignore
 
-  mac-bundle:
-    strategy:
-      matrix:
-        os: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+  # Задач на Mac намеренно мало: свободный приходится ждать подолгу
+  mac-arm-bundle:
+    runs-on: macos-14
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -90,20 +88,26 @@ jobs:
       - run: pip install -q uv && installer/mac/build-bundle.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: mac-bundle-${{ matrix.os }}
-          path: dist/bundle-*.tar.gz
+          name: mac-bundle-arm64
+          path: dist/bundle-arm64.tar.gz
           compression-level: 0
 
-  mac-pkg:
-    needs: mac-bundle
+  mac-intel:   # тесты, сборка ClaudeBackup.pkg, установка на чистый Intel
+    needs: mac-arm-bundle
     runs-on: macos-15-intel
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q uv -e ".[dev]"
+      - run: python -c "from claude_data_backup import cloud; print(cloud.ensure_rclone())"
+      - run: python -m pytest -q
+      - run: installer/mac/build-bundle.sh
       - uses: actions/download-artifact@v8
         with:
-          pattern: mac-bundle-*
-          merge-multiple: true
+          name: mac-bundle-arm64
           path: dist
       - run: installer/mac/build-pkg.sh
       - uses: actions/upload-artifact@v7
@@ -111,18 +115,17 @@ jobs:
           name: ClaudeBackup-pkg
           path: dist/ClaudeBackup.pkg
           compression-level: 0
+      - run: installer/mac/test-pkg.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-mac-intel
+          path: shots/
+          if-no-files-found: ignore
 
-  mac-setup:
-    needs: mac-pkg
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: upgrade-m, os: macos-latest, args: upgrade }
-          - { name: clean-m-old, os: macos-14, args: "" }
-          - { name: clean-intel, os: macos-15-intel, args: "" }
-    name: mac-setup (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+  mac-arm:   # обновление прежней версии на Apple Silicon
+    needs: mac-intel
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -130,17 +133,17 @@ jobs:
         with:
           name: ClaudeBackup-pkg
           path: dist
-      - run: installer/mac/test-pkg.sh ${{ matrix.args }}
+      - run: installer/mac/test-pkg.sh upgrade
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: shots-mac-${{ matrix.name }}
+          name: shots-mac-arm
           path: shots/
           if-no-files-found: ignore
 
   release:
     if: github.ref_type == 'tag'
-    needs: [tests, setup, mac-setup]
+    needs: [tests, setup, mac-arm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
