@@ -55,7 +55,20 @@ $DeskLnk  = Join-Path ([Environment]::GetFolderPath("Desktop")) $LinkName
 
 function Step($m) { Write-Host "[ClaudeBackup] $m" -ForegroundColor Cyan }
 
+# A running app keeps its files locked, so an update or removal would fail.
+# Only programs started from our own environment are stopped.
+function Stop-App {
+    $prefix = $VenvDir + "\"
+    $found = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+    if ($found.Count) {
+        Step "Closing the running app..."
+        $found | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
+}
+
 if ($Uninstall) {
+    Stop-App
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item $StartLnk, $DeskLnk -Force -ErrorAction SilentlyContinue
     Remove-Item $Base -Recurse -Force -ErrorAction SilentlyContinue
@@ -111,7 +124,7 @@ if ($SourceDir) {
 $Marker = Join-Path $VenvDir ".stdlib-venv"
 if ((Test-Path $VenvDir) -and -not (Test-Path $Marker)) {
     Step "Rebuilding the Python environment (old format)..."
-    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($VenvDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Stop-App
     Remove-Item $VenvDir -Recurse -Force
 }
 if (-not (Test-Path $Py)) {
@@ -124,6 +137,7 @@ if (-not (Test-Path $Py)) {
     if ($LASTEXITCODE -ne 0) { throw "python -m venv failed ($LASTEXITCODE)" }
     Set-Content -Path $Marker -Value "created by install.ps1" -Encoding ascii
 }
+Stop-App
 Step "Installing the app..."
 & $UvExe pip install --python $Py --reinstall-package claude-data-backup $AppDir
 if ($LASTEXITCODE -ne 0) { throw "uv pip install failed ($LASTEXITCODE)" }
