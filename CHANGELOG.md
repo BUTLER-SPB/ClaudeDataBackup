@@ -5,7 +5,7 @@
 - feat(macos): установщик с окном `ClaudeBackup.pkg` (`installer/mac/`): один файл для Apple Silicon и Intel, Python и библиотеки внутри, без интернета и пароля администратора
 - fix(macos): `install.sh` берёт uv и Python с GitHub, а не с astral.sh, бросает зависшее соединение, собирает окружение заново и при неудаче возвращает прежнюю версию
 - fix: rclone для Яндекс.Диска скачивается с GitHub, если основной сервер не отвечает
-- ci: `.github/workflows/installers.yml` — те же проверки на macOS (Apple Silicon и Intel); тесты Яндекс.Диска идут с настоящим rclone на Windows и macOS
+- ci: `.github/workflows/installers.yml` — те же проверки на macOS (Apple Silicon; на Intel — вручную); тесты Яндекс.Диска идут с настоящим rclone на Windows и macOS
 
 ## v0.9.2 — fork BUTLER-SPB (2026-12-28)
 

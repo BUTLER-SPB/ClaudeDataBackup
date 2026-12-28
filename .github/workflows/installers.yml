@@ -76,25 +76,9 @@ jobs:
           path: shots/
           if-no-files-found: ignore
 
-  # Задач на Mac намеренно мало: свободный приходится ждать подолгу
-  mac-arm-bundle:
+  # Всё на одном Mac: свободный у GitHub приходится ждать подолгу
+  mac:
     runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-      - run: pip install -q uv && installer/mac/build-bundle.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac-bundle-arm64
-          path: dist/bundle-arm64.tar.gz
-          compression-level: 0
-
-  mac-intel:   # тесты, сборка ClaudeBackup.pkg, установка на чистый Intel
-    needs: mac-arm-bundle
-    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -104,28 +88,31 @@ jobs:
       - run: pip install -q uv -e ".[dev]"
       - run: python -c "from claude_data_backup import cloud; print(cloud.ensure_rclone())"
       - run: python -m pytest -q
-      - run: installer/mac/build-bundle.sh
-      - uses: actions/download-artifact@v8
-        with:
-          name: mac-bundle-arm64
-          path: dist
+      - run: rm -rf ~/.claude-data-backup   # дальше — как на чистом Mac
+      - run: softwareupdate --install-rosetta --agree-to-license || true
+      - run: installer/mac/build-bundle.sh arm64
+      - run: installer/mac/build-bundle.sh x86_64
       - run: installer/mac/build-pkg.sh
       - uses: actions/upload-artifact@v7
         with:
           name: ClaudeBackup-pkg
           path: dist/ClaudeBackup.pkg
           compression-level: 0
-      - run: installer/mac/test-pkg.sh
+      - name: Clean Mac
+        run: installer/mac/test-pkg.sh
+      - name: Update from 0.9.0
+        run: installer/mac/test-pkg.sh upgrade
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: shots-mac-intel
+          name: shots-mac
           path: shots/
           if-no-files-found: ignore
 
-  mac-arm:   # обновление прежней версии на Apple Silicon
-    needs: mac-intel
-    runs-on: macos-latest
+  mac-intel:   # только вручную: Mac на Intel у GitHub почти не бывает свободен
+    if: github.event_name == 'workflow_dispatch'
+    needs: mac
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -133,17 +120,11 @@ jobs:
         with:
           name: ClaudeBackup-pkg
           path: dist
-      - run: installer/mac/test-pkg.sh upgrade
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: shots-mac-arm
-          path: shots/
-          if-no-files-found: ignore
+      - run: installer/mac/test-pkg.sh
 
   release:
     if: github.ref_type == 'tag'
-    needs: [tests, setup, mac-arm]
+    needs: [tests, setup, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
