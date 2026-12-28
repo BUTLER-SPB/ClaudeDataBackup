@@ -11,9 +11,18 @@ if ($env:IS_TAG -ne "true") {
 }
 # People run setup without admin rights, but the CI user is an admin, and Windows treats
 # the two differently (folder junctions). This starts a program with plain user rights.
-function Start-Plain([string]$cmd) { Start-Process runas -ArgumentList "/machine:amd64", "/trustlevel:0x20000", ('"' + $cmd.Replace('"', '\"') + '"') -Wait -NoNewWindow }
+$plain = "$env:LOCALAPPDATA\Temp\cdb-ci"; New-Item -ItemType Directory -Force $plain | Out-Null
+function Start-Plain([string]$name, [string[]]$lines) {
+    # No PowerShell 7 module path, as when started from Explorer
+    (@("@echo off", "set PSModulePath=") + $lines) | Set-Content "$plain\$name.cmd" -Encoding ascii
+    & runas /machine:amd64 /trustlevel:0x20000 "cmd /c $plain\$name.cmd"
+    "runas $name exit code $LASTEXITCODE"
+}
 
-$setup = Resolve-Path dist\ClaudeBackup-Setup.exe
+$setup = "$env:USERPROFILE\Downloads\ClaudeBackup-Setup.exe"
+New-Item -ItemType Directory -Force (Split-Path $setup) | Out-Null
+Copy-Item dist\ClaudeBackup-Setup.exe $setup -Force
+$wlog = "$plain\wizard.log"
 $venv  = "$env:LOCALAPPDATA\ClaudeDataBackup\venv"
 $app   = "$venv\Scripts\claude-backup.exe"
 $links = @("$([Environment]::GetFolderPath('Desktop'))\Claude Backup.lnk", "$([Environment]::GetFolderPath('Programs'))\Claude Backup.lnk")
@@ -40,27 +49,28 @@ function App-Processes { @(Get-Process | Where-Object { $_.Path -and $_.Path.Sta
 
 # 0. What people have now: the environment made by the 0.9.0 installer, without admin rights
 if ($Upgrade) {
-    $old = "$env:RUNNER_TEMP\old"; New-Item -ItemType Directory -Force $old | Out-Null
-    Invoke-WebRequest https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/12a88d02a9c4bb8f9f660c916ff0d9ae88e7e76f/scripts/install.ps1 -OutFile "$old\install.ps1"
-    "@echo off`r`nset PSModulePath=`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"$old\install.ps1`" -Ref main -NoLaunch > `"$old\log.txt`" 2>&1`r`necho done > `"$old\done.txt`"" | Set-Content "$old\run.cmd" -Encoding ascii
-    Start-Plain "cmd /c $old\run.cmd"
-    for ($i = 0; $i -lt 90 -and -not (Test-Path "$old\done.txt"); $i++) { Start-Sleep 2 }
-    if (-not (Test-Path $app)) { Get-Content "$old\log.txt" -Tail 30 }
+    $sha = "12a88d02a9c4bb8f9f660c916ff0d9ae88e7e76f"
+    Invoke-WebRequest https://raw.githubusercontent.com/BUTLER-SPB/ClaudeDataBackup/$sha/scripts/install.ps1 -OutFile "$plain\old.ps1"
+    Start-Plain "old" "powershell -NoProfile -ExecutionPolicy Bypass -File $plain\old.ps1 -Ref main -NoLaunch > $plain\old.log 2>&1", "echo done > $plain\old.done"
+    for ($i = 0; $i -lt 90 -and -not (Test-Path "$plain\old.done"); $i++) { Start-Sleep 2 }
+    if (-not (Test-Path $app)) { Get-Content "$plain\old.log" -Tail 30 }
     Check (Test-Path $app) "old installer made its environment"
     $j = Get-Item "$env:APPDATA\uv\python\cpython-3.12-windows-x86_64-none"
     Check ($j.LinkType -eq "Junction") "old environment goes through a junction"
 }
 
 # 1. The wizard as a person sees it: no admin rights, click through with the keyboard
-Start-Plain "$setup /LOG=$PWD\shots\wizard.log"
-Start-Sleep 6; Shot "1-welcome"
-Check (Select-String -Path shots\wizard.log -Pattern "User privileges: None" -Quiet) "setup runs without admin rights"
+Start-Plain "wizard" "start `"`" `"$setup`" /LOG=$wlog"
+for ($i = 0; $i -lt 30 -and -not (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle }); $i++) { Start-Sleep 1 }
+Start-Sleep 2; Shot "1-welcome"
+if (-not (Test-Path $wlog)) { Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup*" } | Format-Table; throw "FAIL  setup did not start" }
+Check (Select-String -Path $wlog -Pattern "User privileges: None" -Quiet) "setup runs without admin rights"
 $sh = New-Object -ComObject WScript.Shell
 $title = (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" -and $_.MainWindowTitle } | Select-Object -First 1)
 Check $title "wizard window is visible"
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
 for ($i = 0; $i -lt 150 -and -not (Test-Path $unkey); $i++) { Start-Sleep 2; if ($i -in 1, 5, 12) { Shot "2-progress-$i" }
-    if (Select-String -Path shots\wizard.log -Pattern "PrepareToInstall failed" -Quiet) { Shot "failed"; Get-Content shots\wizard.log -Tail 40; throw "FAIL  wizard could not install" } }
+    if (Select-String -Path $wlog -Pattern "PrepareToInstall failed" -Quiet) { Shot "failed"; Copy-Item $wlog shots\; Get-Content $wlog -Tail 40; throw "FAIL  wizard could not install" } }
 Start-Sleep 3; Shot "3-finish"
 Check (Test-Path $unkey) "listed in Windows Apps"
 Check (Test-Path $app) "app installed"
@@ -68,11 +78,12 @@ foreach ($l in $links) { Check (Test-Path $l) "shortcut $l" }
 $base = "$env:LOCALAPPDATA\ClaudeDataBackup"
 $pyhome = (Select-String -Path "$venv\pyvenv.cfg" -Pattern "^home = (.+)$").Matches[0].Groups[1].Value
 Check ($pyhome.StartsWith("$base\python\cpython-3.12.")) "own Python, no junction: $pyhome"
-if ($env:IS_TAG -ne "true") { Check (Select-String -Path shots\wizard.log -SimpleMatch "($env:REF_NAME)" -Quiet) "installed the code under test" }
+if ($env:IS_TAG -ne "true") { Check (Select-String -Path $wlog -SimpleMatch "($env:REF_NAME)" -Quiet) "installed the code under test" }
 # Finish with the "open the app" box ticked
 $null = $sh.AppActivate($title.Id); Start-Sleep 1; $sh.SendKeys("{ENTER}")
 for ($i = 0; $i -lt 30 -and -not (App-Processes).Count; $i++) { Start-Sleep 1 }
 Start-Sleep 8; Shot "4-app"
+Copy-Item $wlog shots\
 $run = App-Processes
 Check ($run.Count -gt 0) "app is running after the wizard: $($run.ProcessName -join ', ')"
 Check (-not (Get-Process | Where-Object { $_.ProcessName -like "ClaudeBackup-Setup*" })) "wizard closed"
